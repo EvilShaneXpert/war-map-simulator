@@ -1,6 +1,7 @@
 // Turns Natural Earth provinces into the game's battle-cell mesh (map-data.js).
 // usage: node tools/build-map.mjs <natural-earth-geojson-dir> <out.js> [debug.ppm]
 import fs from 'fs';
+import { CUTS, CUT_NAMES } from './cuts.mjs';
 const [, , SRC, OUT, DBG] = process.argv;
 const T0 = Date.now(), log = (...a) => console.log(((Date.now() - T0) / 1000).toFixed(1) + 's', ...a);
 const read = n => JSON.parse(fs.readFileSync(`${SRC}/${n}.geojson`, 'utf8')).features;
@@ -42,19 +43,30 @@ function rasterize(geom, put) {
 }
 
 const NAMEFIX = { 'Macedonia': 'North Macedonia' };
-const feats = read('ne_10m_admin_1_states_provinces').filter(f => f.geometry && !SKIP.has(f.properties.adm0_a3));
+const feats = read('ne_10m_admin_1_states_provinces').filter(f => f.geometry && !SKIP.has(f.properties.adm0_a3)), said = new Map(); for (const { properties: p } of feats) { const k = p.adm0_a3 + p.name_en; said.set(k, (said.get(k) || 0) + 1); }
 const prov = [null]; // {name,c}
 for (const f of feats) {
   const p = f.properties; let c = PARENT[p.adm0_a3] || p.adm0_a3;
   const crimea = p.iso_3166_2 === 'UA-43' || p.iso_3166_2 === 'UA-40'; if (crimea) c = 'UKR';
-  const id = prov.length; prov.push({ name: p.name_en || p.name || p.admin, c, crimea });
+  const id = prov.length; prov.push({ name: said.get(p.adm0_a3 + p.name_en) > 1 && p.name || (p.name_en || p.name || p.admin).replace(/-$/, ''), c, crimea, cut: '' });
   rasterize(f.geometry, i => { grid[i] = id; });
 }
 log('provinces rasterized', prov.length - 1, W + 'x' + H);
+{ // cut provinces along old borders; slivers under 150 km2 or 4% go back to the rest of their province
+  const piece = new Map(), from = prov.map((_, i) => i);
+  for (const [cut, [scope, ...rings]] of Object.entries(CUTS)) {
+    const [c, only] = scope.split(':'), names = only && new Set(only.split('|')); if (names) for (const n of names) if (!prov.some(p => p && p.c === c && p.name === n)) throw Error(cut + ': no province called ' + n);
+    rasterize({ type: 'MultiPolygon', coordinates: rings.map(r => [r.split(',').map(p => p.trim().split(' ').map(Number))]) }, i => { const p = grid[i], o = prov[p]; if (!p || o.c !== c || names && !names.has(o.name) || o.cut.endsWith(cut + ' ')) return; const k = p + cut; let q = piece.get(k); if (!q) { piece.set(k, q = prov.length); prov.push({ ...o, name: CUT_NAMES[cut] || o.name, cut: o.cut + cut + ' ' }); from.push(from[p]); } grid[i] = q; });
+  }
+  const area = new Float64Array(prov.length), whole = new Float64Array(prov.length), main = from.slice(); for (let i = 0; i < grid.length; i++) if (grid[i]) area[grid[i]] += kmPx[(i / W) | 0] ** 2; area.forEach((a, p) => { whole[from[p]] += a; }); area.forEach((a, p) => { if (a > area[main[from[p]]]) main[from[p]] = p; });
+  const to = Uint16Array.from(prov, (_, p) => p && area[p] < Math.max(150, whole[from[p]] * .04) && !CUT_NAMES[prov[p].cut.trim()] ? main[from[p]] : p); for (let i = 0; i < grid.length; i++) grid[i] = to[grid[i]]; log('cut along old borders:', piece.size, 'pieces');
+}
 for (const f of read('ne_50m_lakes')) if (f.properties.featurecla !== 'Alkaline Lake' || f.properties.scalerank < 3) rasterize(f.geometry, i => { grid[i] = 0; });
 
 // ---------- make sure tiny states exist and are clickable
-const places = read('ne_10m_populated_places_simple').map(f => f.properties);
+const CITY = { Pizen: 'Plzeň', Komatini: 'Komotini', 'Tirgu Mures': 'Târgu Mureș', Antwerpen: 'Antwerp', Kelang: 'Klang', Yingkow: 'Yingkou', Mudangiang: 'Mudanjiang', Shenyeng: 'Shenyang', 'Nur-Sultan': 'Astana', 'Washington,  D.C.': 'Washington', København: 'Copenhagen', Göteborg: 'Gothenburg', Nürnberg: 'Nuremberg', Zürich: 'Zurich', Ōsaka: 'Osaka', Kōbe: 'Kobe', Kitakyūshū: 'Kitakyushu', Hachiōji: 'Hachioji', Ōtsu: 'Otsu', Ōita: 'Oita', İzmir: 'Izmir', İzmit: 'Izmit', Xian: "Xi'an", Makkah: 'Mecca', Haora: 'Howrah', Banghazi: 'Benghazi', Irbil: 'Erbil', Bogota: 'Bogotá', Ṭarābulus: 'Tripoli', Damanhûr: 'Damanhur', Ismaïlia: 'Ismailia', Wanzhou: 'Wanxian' }; // misspelt or out of date in the source, or better known in English
+const places = read('ne_10m_populated_places_simple').map(f => f.properties); for (const p of places) { p.name = CITY[p.name] || p.name.replace(/[\s\u200e]+/g, ' ').trim(); if (p.name === 'Juba') p.adm0cap = 1; }
+places.push({ name: "Yan'an", longitude: 109.49, latitude: 36.6, pop_max: 150000, adm0_a3: 'CHN', featurecla: 'Populated place' }); // missing there, and the Chinese communists' capital
 const codes = [...new Set(prov.slice(1).map(p => p.c))].sort();
 const count = () => { const n = new Float64Array(prov.length); for (let i = 0; i < grid.length; i++) if (grid[i]) n[grid[i]]++; return n; };
 let cnt = count();
@@ -87,8 +99,8 @@ for (const c of codes) {
   for (; ;) {
     const live = ids.filter(i => alive[i]); if (live.length < 2) break;
     const s = live.reduce((a, b) => km2[a] < km2[b] ? a : b); if (km2[s] > target[c] * .45) break;
-    let best = 0, bv = -1; for (const [q, v] of nb[s]) if (alive[q] && v > bv && !prov[q].crimea === !prov[s].crimea) { bv = v; best = q; }
-    if (!best) { let bd = 1e18; const ax = sx[s] / cnt[s], ay = sy[s] / cnt[s]; for (const q of live) if (q !== s) { const d = (sx[q] / cnt[q] - ax) ** 2 + (sy[q] / cnt[q] - ay) ** 2; if (d < bd) { bd = d; best = q; } } if (Math.sqrt(bd) * kmPx[Math.round(ay)] > 250) { km2[s] = target[c]; continue; } }
+    let best = 0, bv = -1; for (const [q, v] of nb[s]) if (alive[q] && v > bv && !prov[q].crimea === !prov[s].crimea && prov[q].cut === prov[s].cut) { bv = v; best = q; }
+    if (!best) { let bd = 1e18; const ax = sx[s] / cnt[s], ay = sy[s] / cnt[s]; for (const q of live) if (q !== s && prov[q].cut === prov[s].cut) { const d = (sx[q] / cnt[q] - ax) ** 2 + (sy[q] / cnt[q] - ay) ** 2; if (d < bd) { bd = d; best = q; } } if (!best || Math.sqrt(bd) * kmPx[Math.round(ay)] > 250) { km2[s] = target[c]; continue; } }
     if (biggest[s] > biggest[best]) { prov[best].name = prov[s].name; biggest[best] = biggest[s]; }
     alive[s] = false; into[s] = best; km2[best] += km2[s]; cnt[best] += cnt[s]; sx[best] += sx[s]; sy[best] += sy[s];
     for (const [q, v] of nb[s]) if (q !== best) { nb[best].set(q, (nb[best].get(q) || 0) + v); nb[q].set(best, (nb[q].get(best) || 0) + v); nb[q].delete(s); } nb[best].delete(s);
@@ -141,7 +153,7 @@ for (let pass = 0; pass < 2; pass++) {
   for (const [i, lab, n] of comps) {
     if (cell[i] !== lab) continue; if (n === main[lab] && !kept.has(lab) && n >= 14) { kept.add(lab); continue; }
     const px = [], c = prov[cells[lab].p].c, by = new Map(); flood(mark, i, lab, q => px.push(q));
-    for (const q of px) for (const r of [q - 1, q + 1, q - W, q + W]) { const l = cell[r]; if (l && l !== lab && prov[cells[l].p].c === c) by.set(l, (by.get(l) || 0) + (cells[l].p === cells[lab].p ? 1000 : 1)); }
+    for (const q of px) for (const r of [q - 1, q + 1, q - W, q + W]) { const l = cell[r]; if (l && l !== lab && prov[cells[l].p].c === c) by.set(l, (by.get(l) || 0) + (cells[l].p === cells[lab].p ? 1000 : prov[cells[l].p].cut === prov[cells[lab].p].cut ? 30 : 1)); }
     if (by.size) { const to = [...by].sort((a, b) => b[1] - a[1])[0][0]; for (const q of px) cell[q] = to; moved++; }
     else if (n < 9 && cArea[c] > 4000) { for (const q of px) cell[q] = 0; sunk++; }
   }
@@ -239,7 +251,7 @@ const b64 = a => Buffer.from(a.buffer ? new Uint8Array(a.buffer, a.byteOffset, a
 const lakeCells = []; const cIdx = new Map(codes.map((c, i) => [c, i]));
 const data = {
   W, H, Q, G, GW, GH, lon0: LON0, yt: YT, codes,
-  prov: provIds.map(p => [prov[p].name, cIdx.get(prov[p].c)]),
+  prov: provIds.map(p => [prov[p].name, cIdx.get(prov[p].c), ...prov[p].cut ? [prov[p].cut.trim()] : []]),
   cp: b64(Uint16Array.from(order, k => pIdx.get(cells[k].p))), cx: b64(Uint16Array.from(pt, p => Math.round(p[0] * Q))), cy: b64(Uint16Array.from(pt, p => Math.round(p[1] * Q))),
   ca: b64(Float32Array.from(order, k => ck[k])), ct: b64(Uint8Array.from(terrain)), cs: b64(coast),
   arcs: b64(Uint16Array.from(head)), xy: b64(xy), rivers: rh, riverAt: rstart,

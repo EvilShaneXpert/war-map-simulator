@@ -1,3 +1,0 @@
-// tiny static server for the preview, this computer only
-const http = require('http'), fs = require('fs'), path = require('path'), root = path.resolve(process.argv[2]), T = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png' };
-http.createServer((q, r) => { const p = path.join(root, decodeURIComponent(new URL(q.url, 'http://x').pathname).replace(/\/$/, '/index.html')); if (!p.startsWith(root)) return r.writeHead(403).end(); fs.readFile(p, (e, d) => e ? r.writeHead(404).end() : r.writeHead(200, { 'content-type': T[path.extname(p)] || 'application/octet-stream', 'cache-control': 'no-store' }).end(d)); }).listen(8137, '127.0.0.1', () => console.log('ready on 8137'));

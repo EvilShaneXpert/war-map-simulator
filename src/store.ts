@@ -1,0 +1,155 @@
+// Between the page and the game: what is open and selected, everything the player can do, the clock, captions and saving.
+import { useSyncExternalStore } from 'react';
+import { N, WQ, cellProv, cx, cy, dist, dxw, nbs, project, provCells, route } from './geo.ts';
+import { C, G, MAX, allied, ctrl, fights, isF, isH, nm, onNews, opinion, owner, place, power, sideOf, sinceStart, today, up, type News, type War } from './state.ts';
+import * as game from './game.ts';
+import * as politics from './politics.ts';
+import { arrow, line, naval } from './war.ts';
+import * as map from './map.ts';
+import * as camera from './camera.ts';
+import { cellAt } from './shapes.ts';
+import { beat } from './overlay.ts';
+
+export type Tool = 'select' | 'war' | 'ally' | 'annex' | 'join' | 'attack' | 'line' | 'give' | 'riot' | 'found' | 'nuke';
+export type Tab = 'nation' | 'edit' | 'state' | 'wars' | 'news';
+export type Dialog = { kind: 'war'; a: number; b: number } | { kind: 'treaty'; war: number } | { kind: 'found' } | { kind: 'help' } | null;
+export interface Mark { t: number; type: string; text: string; cell: number }
+export const ui = {
+  loaded: false, travel: true, speed: 0, last: 1, tool: 'select' as Tool, open: true, tab: 'nation' as Tab, dialog: null as Dialog, menu: false,
+  country: -1, cell: -1, from: -1, side: 0, war: 0, chosen: new Set<number>(), // from: the country a tool acts for; chosen: cells picked for a new nation
+  focus: 0, pinned: false, note: '', caption: null as { text: string; id: number } | null, card: null as { a: number; b: number } | null, marks: [] as Mark[], saved: false,
+  clean: false, film: true, keep: { date: false, score: false, captions: false }, pictures: {} as Record<number, string>
+};
+let version = 0; const readers = new Set<() => void>();
+/** Show the page the latest state. */
+export const bump = () => { version++; for (const f of readers) f(); };
+export const useUi = () => { useSyncExternalStore(f => (readers.add(f), () => readers.delete(f)), () => version); return ui; };
+export const set = (o: Partial<typeof ui>) => { Object.assign(ui, o); bump(); };
+
+// ---------- words and numbers
+const MONTHS = 'January February March April May June July August September October November December'.split(' ');
+export const dateText = (d: Date, short = false) => `${d.getUTCDate()} ${short ? MONTHS[d.getUTCMonth()].slice(0, 3) : MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`, dayText = (t: number) => dateText(sinceStart(t), true).replace(/ \d+$/, ''), monthName = (m: number) => MONTHS[m];
+export const full = (n: number) => Math.round(n).toLocaleString('en-US'), short = (n: number) => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 1 : 2) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : full(n), bare = (c: number) => nm(c).replace(/^the /, '');
+export const listed = (L: number[], n = 3) => L.slice(0, n).map(nm).join(', ') + (L.length > n ? ` and ${L.length - n} more` : '');
+
+// ================================================================ what the player can do
+const past: { state: string; marks: number }[] = []; let lastEdit = '', editedAt = 0;
+/** A snapshot for undo. Changes to the same field in quick succession count as one. */
+export function remember(field = '') { savedT = -1; const now = performance.now(), same = field && field === lastEdit && now - editedAt < 4000; lastEdit = field; editedAt = now; if (same) return game.finish(); past.push({ state: game.save(), marks: ui.marks.length }); if (past.length > 12) past.shift(); }
+export const canUndo = () => past.length > 0;
+export function undo() { const p = past.pop(); if (!p) return; const { auto, revolts } = G; game.load(p.state); G.auto = auto; G.revolts = revolts; ui.marks.length = Math.min(ui.marks.length, p.marks); lastEdit = ''; if (ui.country >= 0 && !C[ui.country].name) choose(-1); map.redraw(); say('Undone.'); }
+/** Any change by the player: remembered for undo, then shown at once. */
+export function change(f: () => void, field = '') { remember(field); f(); bump(); }
+
+let noteTimer = 0; export function say(text: string) { clearTimeout(noteTimer); ui.note = up(text); if (text) noteTimer = window.setTimeout(() => set({ note: '' }), 4200); bump(); }
+export const setSpeed = (v: number) => { if (v) ui.last = v; else keepGame(); set({ speed: v }); };
+export const toggle = () => setSpeed(ui.speed ? 0 : ui.last);
+export function setTool(tool: Tool, from = -1) { if (tool !== 'found' && ui.chosen.size) map.mark(ui.chosen = new Set()); map.sketch.pts = []; clearTimeout(noteTimer); document.body.classList.toggle('draw', tool !== 'select'); set({ tool, from: from >= 0 ? from : tool === 'give' || tool === 'nuke' ? ui.country : -1, note: '', menu: false }); }
+/** Select a country, and the place that was clicked. */
+export function choose(c: number, cell = -1, tab?: Tab) { ui.country = c; ui.cell = cell >= 0 ? cell : c >= 0 ? C[c].cap : -1; map.select(c); if (tab) { ui.tab = tab; ui.open = true; } bump(); }
+
+const edges = (): [number, number, number, number] => ui.clean ? [0, 0, 0, 0] : innerWidth <= 860 ? [110, 0, ui.open ? innerHeight * .45 : 110, 0] : [70, ui.open ? 360 : 0, 60, 70];
+export function goTo(cell: number, z = 1.6) { if (cell >= 0) camera.fly(cx[cell], cy[cell], Math.max(z, Math.min(camera.cam.z, 3)), 900, edges()); }
+export const showWar = (w: War) => { ui.focus = w.id; ui.pinned = true; camera.flyToCells(theatre(...w.lead), { edges: edges(), max: 2.2 }); bump(); };
+/** The ground a war between two countries will be fought over: the smaller one, and what lies near it. */
+function theatre(a: number, b: number) {
+  const A: number[] = [], B: number[] = []; for (let i = 0; i < N; i++) if (ctrl[i] === a) A.push(i); else if (ctrl[i] === b) B.push(i); if (!A.length || !B.length) return A.concat(B); const [s, l] = A.length < B.length ? [A, B] : [B, A], cap = Math.max(0, C[ctrl[s[0]]].cap), r = Math.max(260, ...s.map(i => dist(i, cap)).filter(d => d < 2600)), foe = ctrl[l[0]];
+  const edge = s.filter(i => nbs[i].some(j => ctrl[j] === foe)), near = l.filter(edge.length ? i => edge.some(j => dist(i, j) < r * .3) : i => dist(i, cap) < r * 1.35); return s.filter(i => dist(i, cap) < 2600).concat(near);
+}
+
+export function startWar(a: number, b: number, allies: boolean, film = true) {
+  remember(); const w = politics.declareWar(a, b, { allies }); if (!w) { past.pop(); say('Those two cannot go to war right now.'); return null; }
+  setTool('select'); ui.focus = w.id; ui.pinned = true; ui.dialog = null; if (film && ui.film) { ui.card = { a, b }; bump(); setTimeout(() => { if (ui.card?.a === a && ui.card.b === b) endCard(); }, 3200); } else { showWar(w); setSpeed(ui.last); } return w;
+}
+export function endCard() { if (!ui.card) return; ui.card = null; const w = G.wars.find(w => w.id === ui.focus); if (w) showWar(w); setSpeed(ui.last); }
+/** The two strongest rivals fight, and everyone who clearly prefers one of them joins in. */
+export function worldWar() {
+  const L = G.majors, foe = (a: number) => L.filter(b => b !== a && !allied(a, b) && !isH(a, b)).sort((x, y) => opinion[a * MAX + x] - opinion[a * MAX + y])[0], a = L.find(a => foe(a) !== undefined); if (a === undefined) return say('The great powers are already at war.'); const b = foe(a), w = startWar(b, a, true, false); if (!w) return;
+  for (const c of C) if (fights(c.i) && c.rebel < 0 && sideOf(w, c.i) < 0) { const d = opinion[c.i * MAX + b] - opinion[c.i * MAX + a]; if (Math.abs(d) > 55) politics.join(w, c.i, d > 0 ? 0 : 1, true); } camera.fly(...project(30, 34), 0, 1200); bump();
+}
+
+/** The stretch of a running war's front where most of its divisions stand. */
+function scene(w: War) {
+  const at = G.units.filter(u => !u.sea && sideOf(w, u.c) >= 0).map(u => u.cell), mid = (v: typeof cx) => at.map(i => v[i]).sort((a, b) => a - b)[at.length >> 1], x = mid(cx), y = mid(cy);
+  const o = at.reduce((a, b) => Math.hypot(cx[b] - x, cy[b] - y) < Math.hypot(cx[a] - x, cy[a] - y) ? b : a, at[0]), near = G.front.filter(i => sideOf(w, ctrl[i]) >= 0 && dist(i, o) < 1500); return near.length ? near : theatre(...w.lead);
+}
+
+/** Cells under a line drawn on the map. */
+function walk(pts: [number, number][]) { const out: number[] = []; pts.forEach(([x0, y0], i) => { const [x1, y1] = pts[Math.min(i + 1, pts.length - 1)], dx = dxw(x1 - x0), n = Math.max(1, Math.ceil(Math.hypot(dx, y1 - y0) / 60)); for (let j = 0; j < n; j++) { const c = cellAt((x0 + dx * j / n + WQ) % WQ, y0 + (y1 - y0) * j / n); if (c >= 0 && out[out.length - 1] !== c) out.push(c); } }); return out; }
+/** An arrow drawn on the map becomes an order, and a war if there was none. Across water it becomes a landing. */
+export function strike(pts: [number, number][]) {
+  const cells = walk(pts); if (cells.length < 2) return say('Draw the arrow from a country into its target.'); const c = ctrl[cells[0]], end = ctrl[cells[cells.length - 1]]; if (end === c) return say('End the arrow inside another country.'); if (isF(c, end)) return say(`${nm(end)} fights on the same side.`);
+  const path = [cells[0]]; let shore = -1; for (const q of cells.slice(1)) { const p = path[path.length - 1]; if (nbs[p].includes(q)) { path.push(q); continue; } const r = route(p, q, () => 1, 500); if (r && r.length < 16) path.push(...r); else { shore = cells.slice(cells.indexOf(q)).find(i => ctrl[i] !== c && !isF(c, ctrl[i])) ?? q; break; } }
+  remember(); let w: War | null = null; for (const f of new Set((shore >= 0 ? [shore] : path).map(i => ctrl[i]))) if (f !== c && !isF(c, f) && !isH(c, f)) w = politics.declareWar(c, f) || w; if (w) { ui.focus = w.id; ui.pinned = true; }
+  const op = shore >= 0 ? naval(c, shore, { user: true, base: cells[0] }) : arrow(c, path, { user: true }); say(!op ? shore >= 0 ? `${nm(c)} has no port or fleet that can get there.` : `${nm(c)} has no free divisions near that border.` : ui.speed ? `${op.name} is under way.` : `${op.name} is ready. Press play to start it.`);
+}
+export function hold(pts: [number, number][]) { const cells = walk(pts); if (cells.length < 2) return say('Drag along the ground you want held.'); const c = ctrl[cells[0]]; if (!C[c].nw) return say(`${nm(c)} is at peace. A defence line needs a war.`); remember(); say(line(c, cells, true) ? `${nm(c)} moves up to hold that line.` : `${nm(c)} has no divisions free for that line.`); }
+/** The state around a cell, as far as the same country holds it. */
+export const stateOf = (cell: number) => provCells[cellProv[cell]].filter(i => ctrl[i] === ctrl[cell]);
+const statesUnder = (cells: number[]) => [...new Set(cells.flatMap(stateOf))];
+/** Hand the states under the brush to the country the tool acts for. */
+export function paint(from: [number, number], to: [number, number]) { const c = ui.from, cells = statesUnder(walk([from, to])).filter(i => ctrl[i] !== c || owner[i] !== c); if (cells.length) { game.finish(); politics.give(c, cells); bump(); } }
+export function pickStates(cells: number[], on: boolean) { for (const i of statesUnder(cells)) on ? ui.chosen.add(i) : ui.chosen.delete(i); map.mark(ui.chosen); bump(); }
+
+/** A click on the map with the current tool. */
+export function click(cell: number) {
+  const c = cell < 0 ? -1 : ctrl[cell], t = ui.tool; if (ui.clean) return; ui.menu = false;
+  if (t === 'select') { if (c < 0) { choose(-1); return; } const again = c === ui.country && ui.tab === 'nation' && cell !== ui.cell && camera.cam.z > 1.4; return choose(c, cell, ui.tab === 'state' || again ? 'state' : ui.tab === 'edit' ? 'edit' : 'nation'); }
+  if (c >= 0) picked(c, cell);
+}
+/** A country was picked for the current tool, on the map or from the list. */
+export function picked(c: number, cell = C[c].cap) {
+  const a = ui.from, t = ui.tool;
+  if (t === 'war' || t === 'ally' || t === 'annex') { if (a < 0) { if (!fights(c)) return say(`${nm(c)} has no government to act.`); return set({ from: c, note: '' }); } if (a === c) return; if (t === 'war') { if (isH(a, c)) return say('They are at war already.'); if (!fights(c)) return say(`${nm(c)} is already beaten.`); return set({ dialog: { kind: 'war', a, b: c } }); }
+    if (t === 'ally') { if (allied(a, c)) return say('They are allies already.'); change(() => { politics.ally(a, c); }); } else change(() => politics.annex(a, c)); choose(a, -1, 'nation'); return setTool('select'); }
+  if (t === 'join') { const w = G.wars.find(w => w.id === ui.war); if (w) { remember(); if (politics.join(w, c, ui.side)) setTool('select'); else { past.pop(); say(`${nm(c)} cannot join that side.`); } } return; }
+  if (t === 'give' || t === 'nuke') { if (a < 0 || t === 'nuke' && C[a].nukes < 1) { if (t === 'nuke' && C[c].nukes < 1) return say(`${nm(c)} has no warheads. You can give it some under Edit.`); choose(c, cell); return set({ from: c, note: '' }); } if (t === 'nuke') { remember(); if (c !== a && !isH(a, c)) politics.declareWar(a, c); politics.nuke(a, cell); bump(); } return; }
+  if (t === 'riot') spark(cell); else if (t === 'found') pickStates([cell], !ui.chosen.has(cell));
+}
+/** The people of a state rise up. */
+export function spark(cell: number) { const h = ctrl[cell]; if (C[h].rebel >= 0) return say('Rebels already hold this place.'); remember(); game.mind(stateOf(cell), 60); if (politics.uprising(cell, true) < 0) return say('No room for more new nations on this map.'); if (!ui.speed && !ui.travel) setSpeed(ui.last); bump(); }
+
+// ================================================================ the war on the scoreboard, and captions
+const weight = (w: War) => [...w.a, ...w.b].reduce((s, c) => s + power(C[c]), 0) * (w.rebel ? .3 : 1);
+export function focusWar(): War | null { let w = G.wars.find(w => w.id === ui.focus) || null; if (w && ui.pinned) return w; const top = G.wars.reduce((a: War | null, b) => !a || weight(b) > weight(a) ? b : a, null); if (!w || top && weight(top) > weight(w) * 1.4) { w = top; ui.focus = w ? w.id : 0; ui.pinned = false; } return w; }
+let hot = { day: -9, id: 0, text: '' };
+/** One line on how the war stands. */
+export function phase(w: War) {
+  if (w.rebel) return `Rebels against ${nm(w.lead[1])}`; if (w.a.length + w.b.length > 6) { const day = G.day / 3 | 0; if (day === hot.day && hot.id === w.id) return hot.text; const n = new Map<number, number>(); for (const b of G.battles.values()) if (sideOf(w, ctrl[b.cell]) >= 0) n.set(owner[b.cell], (n.get(owner[b.cell]) || 0) + 1); const top = [...n].sort((p, q) => q[1] - p[1])[0]; hot = { day, id: w.id, text: top ? 'The fight for ' + nm(top[0]) : G.t - w.t0 > 25 ? 'The front is quiet' : 'Armies take up position' }; return hot.text; } // a coalition war is wherever most of the battles are
+  const [a, b] = w.lead, p = C[b].sur, q = C[a].sur; if (C[a].out || C[b].out) return 'The war goes on without ' + nm(C[b].out ? b : a); if (q > p + .12) return q > .6 ? 'The collapse of ' + nm(a) : 'The counter-offensive into ' + nm(a); return p > .75 ? 'The collapse of ' + nm(b) : p > .4 && C[b].cap >= 0 ? 'The fight for ' + place(C[b].cap) : p > .1 || G.t - w.t0 > 25 ? 'The campaign in ' + nm(b) : 'The invasion of ' + nm(b);
+}
+const KEEP = new Set(['war', 'nuke', 'capit', 'victory', 'peace', 'annex', 'capital', 'independence', 'uprising', 'founded', 'collapse', 'gone']); let queue: { e: News; at: number }[] = [], until = 0;
+onNews(e => { if (KEEP.has(e.type) && e.big > 0) { ui.marks.push({ t: e.t, type: e.type, text: e.text, cell: e.cell }); if (ui.marks.length > 300) ui.marks.splice(0, 60); } if (e.big > 0 && !ui.travel) queue.push({ e, at: performance.now() }); });
+function captions(t: number) { // the most important news first; what has waited too long is dropped
+  if (t < until) return; queue = queue.filter(q => t - q.at < 2500 + 1500 * q.e.big); const q = queue.reduce((m: typeof queue[0] | null, q) => !m || q.e.big >= m.e.big ? q : m, null); if (!q) { if (ui.caption && t > until + 1800) set({ caption: null }); return; }
+  queue = queue.filter(x => x.e.big >= q.e.big && x !== q); until = t + Math.max(2300, Math.min(5000, 1500 + q.e.text.length * 30)) * (queue.length > 2 ? .6 : 1); set({ caption: { text: q.e.big > 1 ? `${dayText(q.e.t)}: ${q.e.text}` : q.e.text, id: q.e.id } });
+}
+
+// ================================================================ time travel
+/** Put the world to a day in history. */
+export function travelTo(date: number, wars = true) { const { auto, revolts } = G; game.newGame(date, { auto, revolts, wars }); past.length = 0; queue = []; savedT = -1; Object.assign(ui, { marks: [], focus: 0, pinned: false, caption: null, cell: -1, country: -1, chosen: new Set() }); map.mark([]); map.select(-1); map.reset(); bump(); }
+/** Pairs of countries that were rivals on that day and are not at war, strongest first. */
+export function rivals(n: number) { const L: [number, number, number][] = []; for (let a = 0; a < MAX; a++) if (C[a].alive) for (let b = a + 1; b < MAX; b++) { const v = opinion[a * MAX + b]; if (v <= -45 && fights(a) && fights(b) && !isH(a, b)) L.push([a, b, Math.min(power(C[a]), power(C[b])) ** .3 * (-v - 20)]); } const used = new Map<number, number>(); return L.sort((x, y) => y[2] - x[2]).filter(([a, b]) => { const k = Math.max(used.get(a) || 0, used.get(b) || 0); if (k > 1) return false; for (const c of [a, b]) used.set(c, (used.get(c) || 0) + 1); return true; }).slice(0, n).map(([a, b]): [number, number] => power(C[a]) > power(C[b]) ? [a, b] : [b, a]); }
+export const openTravel = () => { setSpeed(0); setTool('select'); set({ travel: true, dialog: null, tab: 'nation' }); };
+export function play() { set({ travel: false, open: innerWidth > 1000 }); const w = focusWar(); if (w) { ui.pinned = false; camera.flyToCells(scene(w), { edges: edges(), max: 1.5, ms: 1400 }); } }
+
+export function setClean(v: boolean) { if (v) { setTool('select'); map.select(-1); map.hover(-1); document.documentElement.requestFullscreen?.().catch(() => {}); } else { if (document.fullscreenElement) document.exitFullscreen(); map.select(ui.country); } set({ clean: v, menu: false, dialog: null }); }
+
+// ================================================================ saving in this browser
+const KEY = 'war-map-2', OPTIONS = 'war-map-2-options'; let savedAt = 0, savedT = -1, kept = '';
+export function keepGame() { savedAt = performance.now(); if (!ui.loaded || ui.travel || savedT === G.t) return; savedT = G.t; ui.saved = true; kept = JSON.stringify({ game: game.save(), marks: ui.marks, focus: ui.focus, pictures: ui.pictures }); try { localStorage.setItem(KEY, kept); } catch { /* storage may be full or blocked; the copy in memory still works */ } }
+export function keepOptions() { try { localStorage.setItem(OPTIONS, JSON.stringify({ film: ui.film, keep: ui.keep, map: { units: map.opt.units, names: map.opt.names, focus: map.opt.focus } })); } catch { /* as above */ } }
+export function loadOptions() { try { const o = JSON.parse(localStorage.getItem(OPTIONS) || 'null'); if (o) { ui.film = o.film !== false; Object.assign(ui.keep, o.keep); map.set(o.map); } ui.saved = !!localStorage.getItem(KEY); } catch { /* start with the defaults */ } }
+export const packed = () => { keepGame(); return kept; };
+export function resume(from = '') { try { const d = JSON.parse(from || kept || localStorage.getItem(KEY)!); game.load(d.game); Object.assign(ui, { marks: d.marks || [], focus: d.focus || 0, pictures: d.pictures || {}, travel: false }); map.reset(); past.length = 0; const w = focusWar(); if (w) camera.flyToCells(scene(w), { edges: edges(), max: 2.2 }); bump(); } catch { ui.saved = false; say('The saved game could not be opened.'); } }
+
+// ================================================================ the clock
+let last = 0, due = 0, shown = 0;
+export function run(t: number) {
+  requestAnimationFrame(run); const dt = Math.min(250, t - last); last = t;
+  if (ui.speed && !ui.dialog && !ui.card && !ui.travel) { due = Math.min(3, due + dt / 1000 * 8 * ui.speed); while (due >= 1) { if (!game.advance(performance.now() + 5)) break; due--; beat.n++; } captions(t); if (!ui.clean && t - savedAt > 6e4) keepGame(); } // 1x is two days a second; a slow computer gets slower days, not a frozen page
+  map.frame(t); if (t - shown > 250 && ui.speed) { shown = t; bump(); }
+}
+export const now = () => ({ day: today() });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { savedT = -1; keepGame(); } });
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && ui.clean) setClean(false); }); // Esc leaves both
