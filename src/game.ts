@@ -2,12 +2,12 @@
 import { N, cityNow, cl, route, terr } from './geo.ts';
 import { CODES, townsOn, worldOn, yearOf, type Nation } from './era.ts';
 import type { Ideology } from './nations.ts';
-import { C, DT, G, MAX, TDEF, at, capOf, cellsBy, colony, core, ctrl, fights, fort, friend, gdp, hostile, ind, opinion, owner, owner0, ownsBy, pick, pop, power, rest, rnd, setCapital, setOpinion, since, town, unrest, value, works, yearNow, type Country } from './state.ts';
+import { C, DT, G, MAX, TDEF, at, capOf, cellsBy, colony, core, ctrl, fights, fort, friend, gdp, hostile, ind, opinion, owner, owner0, ownsBy, pick, pop, power, rad, rest, rnd, setCapital, setOpinion, since, town, unrest, value, works, yearNow, type Country } from './state.ts';
 import { arrow, assign, clearOps, deploy, endOp, fight, look, mobilize, mood, move, needs, orderAttacks, picture, place2, planOffensive, planSea, refresh, runOps, sail, spawn, supply, sweep } from './war.ts';
 import { calmStart, diplomacy, homeFront, revolts, stir } from './politics.ts';
 
 const blank = (i: number): Nation => ({ code: 'N' + i, name: '', adj: '', color: '#888888', flag: 'f:#888', leader: '', title: '', ideo: 'democracy', pop: 0, gdp: 0, ind: 0, bud: 0, act: 0, res: 0, air: 0, ships: 0, sea: 0, nukes: 0, tech: 40, stab: 58, cap: -1, capCity: -1, men: 0 });
-const country = (n: Nation, i: number): Country => ({ ...n, i, act0: n.act, pool: Math.round(n.res + n.men * 12000), loss: 0, alive: false, out: false, nw: 0, nu: 0, n0: 0, num: 0, per: 5000, mob: 0, mor: 1, q: 1, am: 1, thr: 1.4, push: 0, lost: 0, sur: 0, ratio: 1, fell: -9, back: -1, stance: 'auto', fleet: 'auto', agg: rnd(), inf: 0, cool: 0, said: -99, home: 0, bloc: null, exh: 0, blk: 0, choked: false, stab0: n.stab, heat: 0, loss1: 0, rebel: -1, cause: -1, claim: 0, seat: n.capCity, made: false, falls: 0 });
+const country = (n: Nation, i: number): Country => ({ ...n, i, act0: n.act, pool: Math.round(n.res + n.men * 12000), loss: 0, alive: false, out: false, nw: 0, nu: 0, n0: 0, num: 0, per: 5000, mob: 0, mor: 1, q: 1, am: 1, thr: 1.4, push: 0, lost: 0, sur: 0, ratio: 1, fell: -9, back: -1, stance: 'auto', fleet: 'auto', agg: rnd(), inf: 0, cool: 0, said: -99, home: 0, bloc: null, exh: 0, blk: 0, choked: false, stab0: n.stab, heat: 0, loss1: 0, rebel: -1, cause: -1, claim: 0, seat: n.capCity, made: false, falls: 0, lord: -1, shock: 0 });
 const step = (y: number, ...s: [number, number][]) => s.reduce((v, [from, x]) => y >= from ? x : v, s[0][1]);
 const LIKE: Record<string, number> = { 'fascism democracy': -20, 'communism fascism': -40, 'communism democracy': -25, 'communism monarchy': -20 };
 
@@ -20,7 +20,7 @@ export interface Options { seed?: number; auto?: boolean; revolts?: boolean; war
 /** wars: conflicts of that day are already being fought. */
 export function newGame(date: number, { seed = Math.random() * 2 ** 31 | 0, auto = false, revolts = true, wars = true }: Options = {}) {
   todo.length = 0; const w = worldOn(date), year = yearOf(date); Object.assign(G, { seed, date0: date, year, t: 0, day: 0, eid: 0, uid: 0, wid: 0, oid: 0, pid: 0, auto, revolts, tension: 0, lastWar: -99, reply: null, dirty: true, news: [], pockets: [], battles: new Map(), nukes: [], riots: [], majors: [], units: [], wars: [], pacts: [], ops: [], front: [], changed: [-1], era: eraOf(year) });
-  for (const [a, b] of [[owner, w.owner], [ctrl, w.ctrl], [owner0, w.owner], [core, w.core], [rest, w.rest], [colony, w.colony], [pop, w.pop], [gdp, w.gdp], [ind, w.ind], [town, w.town]] as const) a.set(b); since.fill(0); works.fill(0); capOf.fill(-1); for (const a of at) a.length = 0; townsOn(date).forEach((n, i) => cityNow[i] = n);
+  for (const [a, b] of [[owner, w.owner], [ctrl, w.ctrl], [owner0, w.owner], [core, w.core], [rest, w.rest], [colony, w.colony], [pop, w.pop], [gdp, w.gdp], [ind, w.ind], [town, w.town]] as const) a.set(b); since.fill(0); works.fill(0); rad.fill(0); capOf.fill(-1); for (const a of at) a.length = 0; townsOn(date).forEach((n, i) => cityNow[i] = n);
   for (let i = 0; i < N; i++) value[i] = .3 + Math.sqrt(town[i] / 60); setFort(); count(); C.length = 0; for (let i = 0; i < MAX; i++) C.push(country(w.nations[i] || blank(i), i));
   const own = new Float32Array(MAX), here = new Float32Array(MAX), held = new Float32Array(MAX);
   for (const c of C) { const i = c.i, seat = c.cap, city = c.capCity; c.cap = -1; c.home = ownsBy[i]; c.alive = ownsBy[i] > 0 || cellsBy[i] > 0; c.out = c.alive && !cellsBy[i]; if (c.alive) { setCapital(i, seat); c.capCity = city; } if (c.out) { c.act0 = 0; c.falls = 1; } }
@@ -70,14 +70,14 @@ export function mind(cells: number[], by: number) { for (const i of cells) { unr
 export const endOpById = (id: number) => { const o = G.ops.find(o => o.id === id); if (o) { endOp(o); clearOps(); } };
 
 // ================================================================ save and load
-const TABLES = { owner, ctrl, owner0, core, rest, colony, value, unrest, since, pop, gdp, ind, town, capOf, works }, raw = (a: ArrayBufferView) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+const TABLES = { owner, ctrl, owner0, core, rest, colony, value, unrest, since, pop, gdp, ind, town, capOf, works, rad }, raw = (a: ArrayBufferView) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
 const pack = (a: ArrayBufferView) => { const b = raw(a); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); }, unpack = (s: string, to: ArrayBufferView) => { const t = atob(s), b = raw(to); if (t.length !== b.length) throw Error('This save is damaged.'); for (let i = 0; i < b.length; i++) b[i] = t.charCodeAt(i); };
 export function save() {
   finish(); const { battles, changed, ...g } = G; void battles; void changed;
   return JSON.stringify({ v: 2, n: N, g: { ...g, news: g.news.slice(-150), ops: g.ops.map(o => ({ ...o, prio: [...o.prio] })) }, C: C.map(c => ({ ...c, bloc: null })), tables: Object.fromEntries(Object.entries(TABLES).map(([k, a]) => [k, pack(a)])), opinion: pack(Int8Array.from(opinion)) });
 }
 export function load(text: string) {
-  const d = JSON.parse(text); if (d.v !== 2 || d.n !== N || d.C?.length !== MAX) throw Error('This save is from a different version.'); todo.length = 0;
-  for (const [k, a] of Object.entries(TABLES)) unpack(d.tables[k], a); const o = new Int8Array(opinion.length); unpack(d.opinion, o); opinion.set(o); C.length = 0; C.push(...d.C); Object.assign(G, d.g, { battles: new Map(), changed: [-1], dirty: true }); for (const x of G.ops) x.prio = new Set(x.prio);
+  const d = JSON.parse(text); if (d.v !== 2 || d.n !== N || d.C?.length !== MAX) throw Error('This save is from a different version.'); todo.length = 0; d.tables.rad ??= pack(new Float32Array(N));
+  for (const [k, a] of Object.entries(TABLES)) unpack(d.tables[k], a); const o = new Int8Array(opinion.length); unpack(d.opinion, o); opinion.set(o); C.length = 0; C.push(...d.C.map((c: Country) => ({ ...c, lord: c.lord ?? -1, shock: c.shock ?? 0 }))); Object.assign(G, d.g, { battles: new Map(), changed: [-1], dirty: true }); for (const x of G.ops) x.prio = new Set(x.prio);
   for (const a of at) a.length = 0; for (const u of G.units) if (!u.sea) at[u.cell].push(u); townsOn(G.date0).forEach((n, i) => cityNow[i] = n); setFort(); count(); refresh();
 }

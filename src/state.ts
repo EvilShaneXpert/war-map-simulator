@@ -11,10 +11,11 @@ export interface Bloc { mem: number[]; join: Int32Array; list: Area[]; own: numb
 export interface Country extends Nation {
   i: number; act0: number; pool: number; loss: number; alive: boolean; out: boolean; nw: number; nu: number; n0: number; num: number; per: number; mob: number; mor: number; q: number; am: number; thr: number; push: number;
   lost: number; sur: number; ratio: number; fell: number; back: number; stance: 'auto' | 'attack' | 'hold'; fleet: 'auto' | 'blockade' | 'guard'; agg: number; inf: number; cool: number; said: number; home: number; bloc: Bloc | null;
+  /** the country it obeys, -1 for none */ lord: number; /** will to fight broken by nuclear strikes, on the scale of land lost */ shock: number;
   /** war exhaustion 0-100, share of trade cut off by enemy fleets, calm it returns to, average unrest, the country it rose against, the country it wants to join, the land value it is judged by after a fall, its natural capital, made in play, how often it has been overrun */
   exh: number; blk: number; choked: boolean; stab0: number; heat: number; loss1: number; rebel: number; cause: number; claim: number; seat: number; made: boolean; falls: number;
 }
-export interface War { id: number; name: string; a: number[]; b: number[]; lead: [number, number]; t0: number; cap: number; hot: number; rebel?: boolean; dug?: boolean; cells?: number[] }
+export interface War { id: number; name: string; a: number[]; b: number[]; lead: [number, number]; t0: number; cap: number; hot: number; rebel?: boolean; dug?: boolean; cells?: number[]; /** the side that is beaten, while the peace conference has yet to meet */ over?: number }
 export interface Pact { id: number; name: string; m: number[]; made?: boolean }
 export interface Op { id: number; kind: 'arrow' | 'line' | 'naval'; c: number; name: string; user: boolean; t0: number; last: number; dead?: boolean; done?: number; path: number[]; base: number; k: number; group: number; cells: number[]; all: number[]; prio: Set<number>; port: number; target: number; pts: [number, number][]; km: number; prog: number; stage: 'gather' | 'sail' | 'land'; quiet?: boolean }
 export interface Pocket { id: number; t0: number; told: boolean; n0: number; men0: number; n: number; men: number; c: number; by: number; x: number; y: number; cell: number; cells: number[]; used: boolean }
@@ -31,7 +32,7 @@ export const G = {
 };
 export const C: Country[] = [];
 export const owner = new Int16Array(N), ctrl = new Int16Array(N), owner0 = new Int16Array(N), core = new Int16Array(N), rest = new Uint8Array(N), colony = new Uint8Array(N), value = new Float32Array(N), unrest = new Float32Array(N), since = new Float32Array(N);
-export const pop = new Float32Array(N), gdp = new Float32Array(N), ind = new Float32Array(N), town = new Float32Array(N), fort = new Float32Array(N), works = new Uint8Array(N), capOf = new Int16Array(N).fill(-1);
+export const pop = new Float32Array(N), gdp = new Float32Array(N), ind = new Float32Array(N), town = new Float32Array(N), fort = new Float32Array(N), works = new Uint8Array(N), rad = new Float32Array(N), capOf = new Int16Array(N).fill(-1);
 export const at: Unit[][] = Array.from({ length: N }, () => []), frontOf = new Uint8Array(N), need = new Float32Array(N), cellsBy = new Int32Array(MAX), ownsBy = new Int32Array(MAX);
 export const hostile = new Uint8Array(MAX * MAX), friend = new Uint8Array(MAX * MAX), opinion = new Float32Array(MAX * MAX);
 
@@ -41,9 +42,12 @@ export const pick = <T>(a: T[]): T => a[rnd() * a.length | 0];
 
 // ---------- questions
 export const isH = (a: number, b: number) => hostile[a * MAX + b] === 1, isF = (a: number, b: number) => friend[a * MAX + b] === 1;
-export const allied = (a: number, b: number) => G.pacts.some(p => p.m.includes(a) && p.m.includes(b));
+/** An overlord and its puppets stand together. */
+const bound = (a: number, b: number) => a !== b && (C[a].lord === b || C[b].lord === a || C[a].lord >= 0 && C[a].lord === C[b].lord);
+export const puppets = (c: number) => C.filter(x => x.lord === c && x.alive && !x.out).map(x => x.i);
+export const allied = (a: number, b: number) => bound(a, b) || G.pacts.some(p => p.m.includes(a) && p.m.includes(b));
 export const fights = (c: number) => C[c].alive && !C[c].out;
-export const alliesOf = (c: number) => [...new Set(G.pacts.filter(p => p.m.includes(c)).flatMap(p => p.m))].filter(x => x !== c && fights(x));
+export const alliesOf = (c: number) => [...new Set([...G.pacts.filter(p => p.m.includes(c)).flatMap(p => p.m), ...C.filter(x => bound(c, x.i)).map(x => x.i)])].filter(x => x !== c && fights(x));
 export const warsOf = (c: number) => G.wars.filter(w => w.a.includes(c) || w.b.includes(c));
 export const sideOf = (w: War, c: number): number => w.a.includes(c) ? 0 : w.b.includes(c) ? 1 : -1;
 export const quality = (c: Country) => (.3 + c.tech / 100 * 1.3) * (.8 + c.stab / 100 * .4);

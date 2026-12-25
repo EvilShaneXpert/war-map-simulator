@@ -94,7 +94,6 @@ const lane = new Uint8Array(GN), laneX = new Float32Array(GN), laneY = new Float
 }
 const gG = new Float32Array(GN), gC = new Int32Array(GN), gS = new Uint32Array(GN), gD = new Uint32Array(GN); let gStamp = 0;
 function seaNear(c: number) { const gx = cx[c] / FQ / 2 | 0, gy = cy[c] / FQ / 2 | 0; for (let r = 0; r < 6; r++) { let b = -1, bd = 1e12; for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (Math.max(Math.abs(x), Math.abs(y)) === r && gy + y >= 0 && gy + y < GH) { const k = (gy + y) * GW + (gx + x + GW) % GW, d = dxw(laneX[k] - cx[c]) ** 2 + (laneY[k] - cy[c]) ** 2; if (lane[k] && d < bd) { bd = d; b = k; } } if (b >= 0) return b; } return -1; }
-export const offshore = (c: number): [number, number] | null => { const k = seaNear(c); return k < 0 ? null : [laneX[k], laneY[k]]; }; // a spot at sea near a coastal cell
 export function seaRoute(a: number, b: number): { pts: [number, number][]; km: number } | null {
   const s = seaNear(a), e = seaNear(b); if (s < 0 || e < 0) return null; const ex = e % GW, ey = e / GW | 0; gStamp++; hk.length = hv.length = 0; gS[s] = gStamp; gG[s] = 0; gC[s] = -1; push(0, s);
   const h = (x: number, y: number) => Math.sqrt(Math.max(0, 2 - 2 * (rowSin[y] * rowSin[ey] + rowCos[y] * rowCos[ey] * colCos[Math.abs(x - ex)]))) * 6371 * 1.25;

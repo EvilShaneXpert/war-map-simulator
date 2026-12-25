@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { cellProv, cities, cityNow, provName } from './geo.ts';
 import type { Ideology } from './nations.ts';
 import { C, G, ctrl } from './state.ts';
+import { invite } from './treaty.ts';
 import { dress, moveCapital, setStat, type Stat } from './game.ts';
 import { found, restore, type Founding } from './politics.ts';
 import * as map from './map.ts';
@@ -55,9 +56,9 @@ export function Editor({ c }: { c: number }) {
 
 // ================================================================ a new nation from chosen states
 export function NewNation() {
-  const cells = [...ui.chosen], home = cells[0] ?? 0, [o, put] = useState<Founding>(() => { const n = provName(home).replace(/ (Province|Oblast|Region|State|Voivodeship|Governorate|County|Krai)$/, ''), color = SWATCH[G.eid % SWATCH.length]; return { name: `Republic of ${n}`, color, flag: `h:${color},#ffffff,${SWATCH[(G.eid + 5) % SWATCH.length]};s:#1b2230,.5,.5,.14`, ideo: 'democracy', leader: '' }; }), to = (x: Partial<Founding>) => put({ ...o, ...x });
-  const go = () => { const name = o.name.trim(); if (!name) return; remember(); const c = found({ ...o, name }, cells); if (c < 0) return say('No room for more new nations on this map.'); setTool('select'); set({ dialog: null }); choose(c, -1, 'nation'); };
-  return <Window title="Create a new nation" close={() => set({ dialog: null })}><p className="dim">{new Set(cells.map(i => cellProv[i])).size} states, taken from {[...new Set(cells.map(i => ctrl[i]))].slice(0, 3).map(c => C[c].name).join(', ')}.</p>
+  const table = ui.table, cells = [...ui.chosen], home = table ? Math.max(0, C[table.w.lead[table.lost === 0 ? 0 : 1]].cap) : cells[0] ?? 0, [o, put] = useState<Founding>(() => { const n = provName(home).replace(/ (Province|Oblast|Region|State|Voivodeship|Governorate|County|Krai)$/, ''), color = SWATCH[G.eid % SWATCH.length]; return { name: `Republic of ${n}`, color, flag: `h:${color},#ffffff,${SWATCH[(G.eid + 5) % SWATCH.length]};s:#1b2230,.5,.5,.14`, ideo: 'democracy', leader: '' }; }), to = (x: Partial<Founding>) => put({ ...o, ...x });
+  const go = () => { const name = o.name.trim(); if (!name) return; if (table) { const c = invite(table, { ...o, name }); if (c < 0) return say('No room for more new nations on this map.'); return set({ dialog: null, taker: c }); } remember(); const c = found({ ...o, name }, cells); if (c < 0) return say('No room for more new nations on this map.'); setTool('select'); set({ dialog: null }); choose(c, -1, 'nation'); };
+  return <Window title="Create a new nation" close={() => set({ dialog: null })}><p className="dim">{table ? 'It takes a seat at the conference. Then click the states it should get.' : <>{new Set(cells.map(i => cellProv[i])).size} states, taken from {[...new Set(cells.map(i => ctrl[i]))].slice(0, 3).map(c => C[c].name).join(', ')}.</>}</p>
     <label className="row"><span>Name</span><input id="new-name" value={o.name} maxLength={40} autoFocus onChange={e => to({ name: e.target.value })} /></label><label className="row"><span>Leader</span><input id="new-leader" value={o.leader} maxLength={40} placeholder="Optional" onChange={e => to({ leader: e.target.value })} /></label>
     <label className="row"><span>Ideology</span><select id="new-ideology" value={o.ideo} onChange={e => to({ ideo: e.target.value as Ideology })}>{Object.entries(IDEOLOGY).map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
     <h3>Map colour</h3><Colour value={o.color} save={color => to({ color })} /><h3>Flag</h3><FlagMaker flag={o.flag} save={flag => to({ flag })} />

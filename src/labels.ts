@@ -18,9 +18,9 @@ function fit(cells: number[], text: string, tilt: number): Name {
 // ---------- countries: the largest stretch of land, then the one around the capital if that is somewhere else
 const MAXC = 320, names: ({ L: Name; from: Name | null; t: number } | null)[] = Array(2 * MAXC).fill(null), said: string[] = []; let gliding = 0;
 /** Fit country names to the land they hold now. Only the given countries, or all. */
-export function rename(only: Set<number> | null, still = false) {
+export function rename(only: Set<number> | null, still = false, held: ArrayLike<number> = ctrl) {
   const seen = new Uint8Array(N), best: ({ A: number; cells: number[] } | null)[] = Array(2 * MAXC).fill(null), st: number[] = [];
-  for (let i = 0; i < N; i++) { if (seen[i]) continue; const c = ctrl[i], cells: number[] = []; let A = 0; seen[i] = 1; if (only && !only.has(c)) continue; st.push(i); while (st.length) { const j = st.pop()!; cells.push(j); A += cellA[j]; for (const k of nbs[j]) if (!seen[k] && ctrl[k] === c) { seen[k] = 1; st.push(k); } } const part = { A, cells }, old = best[c]; if (!old || A > old.A) best[c] = part; if (C[c].cap >= 0 && cells.includes(C[c].cap)) best[MAXC + c] = part; }
+  for (let i = 0; i < N; i++) { if (seen[i]) continue; const c = held[i], cells: number[] = []; let A = 0; seen[i] = 1; if (only && !only.has(c)) continue; st.push(i); while (st.length) { const j = st.pop()!; cells.push(j); A += cellA[j]; for (const k of nbs[j]) if (!seen[k] && held[k] === c) { seen[k] = 1; st.push(k); } } const part = { A, cells }, old = best[c]; if (!old || A > old.A) best[c] = part; if (C[c].cap >= 0 && cells.includes(C[c].cap)) best[MAXC + c] = part; }
   for (let k = 0; k < 2 * MAXC; k++) { const c = k % MAXC; if (only && !only.has(c)) continue; const b = best[k]; if (!b || k >= MAXC && b === best[c]) { names[k] = null; continue; } const text = C[c].name.toUpperCase(), L = fit(b.cells, text, .7), old = names[k]; names[k] = old && !still && !calm.matches && said[k] === text ? { L, from: now(old), t: performance.now() } : { L, from: null, t: 0 }; said[k] = text; } gliding = performance.now() + 700;
 }
 function now(n: { L: Name; from: Name | null; t: number }): Name { // a name glides to its new place
@@ -42,17 +42,19 @@ const byPop = cities.slice().sort((a, b) => b.pop - a.pop), shown = new Map<numb
 /** Screen boxes [x0, y0, x1, y1] that labels must keep clear of. */
 export const keepOut: [number, number, number, number][] = []; let taken: [number, number, number, number][] = [];
 export const clash = (x: number, y: number, w: number, h: number) => { for (const t of taken) if (x < t[2] && x + w > t[0] && y < t[3] && y + h > t[1]) return true; taken.push([x, y, x + w, y + h]); return false; };
+/** Something is drawn here that labels should not cover. */ export const block = (x: number, y: number, w: number, h: number) => { taken.push([x, y, x + w, y + h]); };
+/** Boxes of the unit counters, which town names give way to. */ export const counters: typeof keepOut = [];
 let held: typeof taken = []; /** Start a frame of war labels with the boxes the cities already use. */ export const freshBoxes = () => { taken = held.slice(); };
 const townSize = () => { const z = cam.z; return z < .62 ? 1e9 : z < .9 ? 4500 : z < 1.3 ? 1600 : z < 1.9 ? 550 : z < 2.8 ? 180 : z < 4.2 ? 60 : 0; };
 export const spot = (id: number): [number, number] => id >= 0 ? [cities[id].x, cities[id].y] : [cx[-1 - id], cy[-1 - id]], cityLabel = (id: number) => id >= 0 ? cityNow[id] : place(-1 - id);
 export const seatId = (c: number) => C[c].capCity >= 0 ? C[c].capCity : -1 - C[c].cap;
 export function layout(sel: number) {
-  const z = cam.z, k = scale(), min = townSize(), caps = new Map<number, number>(), want = new Map<number, boolean>(); taken = keepOut.slice(); const big = new Set(G.majors.slice(0, 9));
+  const z = cam.z, k = scale(), min = townSize(), caps = new Map<number, number>(), want = new Map<number, boolean>(); taken = [...keepOut, ...counters]; const big = new Set(G.majors.slice(0, 9));
   const seats = C.filter(c => c.cap >= 0 && fights(c.i) && capOf[c.cap] === c.i).sort((a, b) => +(b.i === sel) - +(a.i === sel) || +big.has(b.i) - +big.has(a.i) || b.pop - a.pop); for (const c of seats) caps.set(seatId(c.i), c.i);
   const room = (id: number, em: number, r: number) => { const [mx, my] = spot(id), [x, y] = toScreen(mx, my); if (x < -20 || x > view.w + 20 || y < -10 || y > view.h + 10) return false; const w = wide(cityLabel(id)) * em, dry = (d: number) => cellAt(mx + d / k, my) >= 0, right = dry(w * .6 + r), left = !right && dry(-w * .6 - r); for (const flip of left ? [true, false] : [false, true]) if (!clash(flip ? x - w - r - 4 : x - r, y - em * .7, w + 2 * r + 4, em * 1.4)) { want.set(id, flip); return true; } return false; };
   for (const c of seats) if (big.has(c.i) ? z > .24 : z > .95 || z > .45 && (c.nw > 0 || c.i === sel || c.pop > 25)) room(seatId(c.i), big.has(c.i) ? 13.5 : 12.5, big.has(c.i) ? 11 : 8);
   let left = 120; for (const q of byPop) { if (q.pop < min || !left) break; if (!caps.has(q.id) && room(q.id, 11.5, 5)) left--; }
-  for (const [id, s] of shown) s.on = want.has(id); for (const [id, flip] of want) { const s = shown.get(id), dry = true; if (s) { s.flip = flip; s.dry = dry; } else shown.set(id, { a: 0, on: true, flip, dry }); } held = taken;
+  for (const [id, s] of shown) s.on = want.has(id); for (const [id, flip] of want) { const s = shown.get(id), dry = true; if (s) { s.flip = flip; s.dry = dry; } else shown.set(id, { a: 0, on: true, flip, dry }); } held = taken.filter(b => !counters.includes(b));
   if (z > .8) for (const s of states) if (s.L) { const L = s.L, [x, y] = toScreen(L.x, L.y); if (x < -300 || x > view.w + 300 || y < -300 || y > view.h + 300) continue; const m = L.f * k * .3; s.under = L.P.some((q, i) => { if (L.T[i] === ' ') return false; const u = x + q[0] * k, v = y + q[1] * k; return held.some(b => u > b[0] - m && u < b[2] + m && v > b[1] - m && v < b[3] + m); }); } // a state's name steps back behind a town's
 }
 /** Are labels still moving or fading? */

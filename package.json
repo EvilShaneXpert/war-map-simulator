@@ -1,9 +1,9 @@
 {
   "name": "war-map-simulator",
   "private": true,
-  "version": "2.0.0",
+  "version": "3.0.0",
   "type": "module",
-  "description": "A grand-strategy war map of the world from 1914 to today",
+  "description": "A grand-strategy war map of today's world",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

@@ -1,24 +1,17 @@
 # War map simulator
 
-A grand-strategy war map of the world from 1914 to today. Pick a year, start any
-war and draw the attacks yourself, or switch on AI auto-war and watch countries
-form alliances, encircle armies and take land on their own. Made for
-screen-recording war videos.
+A grand-strategy war map of today's world. Start any war, draw the attacks, paint
+borders and front lines, launch nuclear strikes, and decide at the peace
+conference who gets what. Or switch on AI auto-war and watch countries form
+alliances, encircle armies and take land on their own. Made for screen-recording
+war videos.
 
 **Play it: <https://evilshanexpert.github.io/war-map-simulator/>** (nothing to install)
 
-![Germany and Poland at war in September 1939, with numbered divisions, the front line, a destroyed pocket and the battle of Katowice](public/preview.jpg)
+![A made-up war between Germany and France: troop counters with flags and exact numbers on both sides of the front line, and large arrows for the attacks](public/preview.jpg)
 
 This is a game. The figures are approximate, and nothing in it predicts a real
 event.
-
-## Start in any year
-
-The start screen offers 1914, 1936, 1939, 1945, 1962, 1991 and today, and a
-slider for any other day in between. Borders, names, capitals, leaders,
-alliances, armies and economies change with the date, and the wars of that day
-can already be under way. What happens next is up to you and the AI: later
-history is not scripted.
 
 ## How to play
 
@@ -28,12 +21,12 @@ history is not scripted.
 | Attack | **Attack**: drag from a country into its target. Across water it becomes a landing |
 | Hold a line | **Defend**: drag along the ground a country at war should hold |
 | Form an alliance | **Alliance**: click the two countries |
-| Move borders | **Transfer**: click the country that gets the land, then drag over states |
+| Move borders or a front | **Borders**: drag from a country into its neighbour. *Border* changes the owner for good, *Front line* only who holds the land |
 | Spark an uprising | **Riot**: click a state |
 | Create a country | **New nation**: click or drag over the states it should have |
 | Launch a nuclear strike | **Nuke**: click a country with warheads, then a target |
 | Change a country | Click it and open **Edit**: name, leader, ideology, capital, colour, flag, army, economy and stability |
-| Dictate a treaty | **Wars**, then **End this war** |
+| Make peace | The peace conference opens when a country is beaten, or any time under **Wars**. Click states to annex them, hand them back, free them or give them to a new nation, or make a whole country a puppet |
 | Let countries fight on their own | Switch on **AI auto-war** |
 | Record a video | **Clean view** hides the menus. The options menu decides what stays on screen |
 
@@ -42,11 +35,27 @@ capital run out of supplies and collapse, so encircle them. Long wars and
 blockaded ports tire a country out, unrest grows, and occupied states rise up
 and can win their independence.
 
-Keys: Space plays and pauses. 1, 2 and 5 set the speed. V, A, D, W, L, X, R, C
-and N pick a tool. M changes the map colours, T opens time travel, H is Clean
-view, Ctrl+Z undoes and Esc puts a tool away.
+A nuclear strike wipes out the divisions around the target, ruins the local
+economy for good and shakes the whole country: a few hits on large cities can
+force it to give up. The fallout drifts east and wears down every division that
+stays in it, yours included.
 
-The game saves itself in the browser you play in.
+## Zoom
+
+From afar the map shows countries and the total troops on each front. Closer in
+come states, terrain, cities and every group of divisions, and close up each
+counter opens into a card with type, exact number of troops, organisation and
+strength. Borders, coasts and rivers stay sharp all the way in. The streets,
+woods and fields of the closest view are decoration, not real places.
+
+At 1x a second is one day, at 2x two and a half, at 5x eight and at 10x thirty.
+
+Keys: Space plays and pauses. 1, 2, 5 and 0 set the speed (0 is 10x). V, A, D, W,
+L, X, R, C and N pick a tool. M changes the map colours, H is Clean view, Ctrl+Z
+undoes and Esc puts a tool away.
+
+The game saves itself in the browser you play in. The options menu opens your
+last game, a new world, or time travel to any day since 1914.
 
 ## Run it on your own computer
 
@@ -71,9 +80,9 @@ push.
 | Folder | What is in it |
 | --- | --- |
 | `src/nations.ts`, `history.ts`, `era.ts` | The world on any day: countries, borders, front lines, alliances, wars |
-| `src/war.ts`, `politics.ts`, `game.ts` | The engine: movement, supply, battles, unrest, diplomacy, AI, saving |
-| `src/map.ts`, `overlay.ts`, `labels.ts`, `sprites.ts` | Drawing the map with PixiJS |
-| `src/ui.tsx`, `editor.tsx`, `travel.tsx`, `store.ts` | The interface and everything the player can do |
+| `src/war.ts`, `politics.ts`, `treaty.ts`, `game.ts` | The engine: movement, supply, battles, unrest, diplomacy, peace terms, AI, saving |
+| `src/map.ts`, `overlay.ts`, `labels.ts`, `sprites.ts`, `blast.ts` | Drawing the map with PixiJS |
+| `src/ui.tsx`, `conference.tsx`, `editor.tsx`, `travel.tsx`, `store.ts` | The interface and everything the player can do |
 | `public/` | The map (3,461 states, 6,661 cities), country figures and flags |
 | `tools/` | Scripts that made the data files from the sources below |
 | `docs/` | The finished site. Made by the build, not edited by hand |

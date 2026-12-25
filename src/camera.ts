@@ -7,7 +7,7 @@ export const cam = { x: project(16, 0)[0], y: project(0, 38)[1], z: .2 }, view =
 /** Screen pixels per map unit. */
 export const scale = () => cam.z / Q;
 /** Counts every change, so others can tell whether the view moved. */
-export let stamp = 0; const ZMAX = 7, zmin = () => Math.max(view.w / M.W, view.h / M.H);
+export let stamp = 0; const ZMAX = 60, zmin = () => Math.max(view.w / M.W, view.h / M.H);
 type Edges = [top: number, right: number, bottom: number, left: number];
 let flight: { x: number; y: number; z: number; dx: number; dy: number; to: number; t: number; ms: number; hop: number } | null = null, zoom: { sx: number; sy: number; x: number; y: number; to: number } | null = null, slide = { x: 0, y: 0 };
 
