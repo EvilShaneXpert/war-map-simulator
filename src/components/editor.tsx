@@ -1,17 +1,20 @@
 // The nation editor: name, leader, ideology, colour, flag, capital and every number. Also used to design a new nation.
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { cellProv, cities, cityNow, provName } from '../engine/geo.ts';
 import type { Ideology } from '../data/nations.ts';
 import { C, G, ctrl } from '../engine/state.ts';
 import { invite } from '../engine/TreatySystem.ts';
-import { dress, moveCapital, setStat, type Stat } from '../engine/SimulationEngine.ts';
+import { dress, fresh, moveCapital, setDivisions, setStat, type Stat } from '../engine/SimulationEngine.ts';
+import { ARM, ART, INF, MEC, divisions } from '../engine/war.ts';
+import { KINDS, PLANES, gain, kindName } from '../engine/forces.ts';
 import { found, restore, type Founding } from '../engine/politics.ts';
 import * as map from '../engine/MapRenderer.ts';
-import { change, choose, remember, bump, say, set, setTool, ui } from '../store.ts';
-import { Flag, NumberField, Window } from './parts.tsx';
+import { change, choose, full, remember, bump, say, set, setTool, short, ui } from '../store.ts';
+import { Choice, Flag, Icon, NumberField, Shape, Window } from './parts.tsx';
+import { hasCoast, shapeOf } from './forces.tsx';
 
 export const IDEOLOGY: Record<Ideology, string> = { democracy: 'Democracy', monarchy: 'Monarchy', autocracy: 'Autocracy', communism: 'Communism', fascism: 'Fascism', theocracy: 'Theocracy' };
-const NUMBERS: [Stat, string][] = [['act', 'Active troops'], ['pool', 'Trained reserves'], ['air', 'Combat aircraft'], ['ships', 'Warships'], ['nukes', 'Nuclear warheads'], ['pop', 'Population (millions)'], ['gdp', 'Economy (billion $)'], ['ind', 'Industry (billion $)'], ['bud', 'Military budget (billion $)']], LEVELS: [Stat, string][] = [['tech', 'Technology'], ['stab', 'Stability'], ['exh', 'War exhaustion']];
+const NUMBERS: [Stat, string, number?][] = [['act', 'Active troops'], ['pool', 'Trained reserves'], ['air', 'Combat aircraft'], ['ships', 'Warships'], ['nukes', 'Nuclear warheads'], ['pop', 'Population (millions)', 1e6], ['gdp', 'Economy (billion $)', 1e9], ['ind', 'Industry (billion $)', 1e9], ['bud', 'Military budget (billion $)', 1e9]], LEVELS: [Stat, string][] = [['tech', 'Technology'], ['stab', 'Stability'], ['exh', 'War exhaustion']];
 
 // ================================================================ flags
 const LAYOUT: Record<string, (a: string, b: string, c: string) => string> = {
@@ -37,7 +40,22 @@ function FlagMaker({ flag, save }: { flag: string; save: (f: string) => void }) 
 // ================================================================ editing a country, live
 const SWATCH = ['#c0392b', '#d9822b', '#d4b13f', '#5f9e4a', '#2f8f83', '#3f7fbf', '#4a5bb5', '#7d5ba6', '#b8567f', '#8a6d4f', '#6f7d8c', '#2f3e55'];
 const Colour = ({ value, save }: { value: string; save: (v: string) => void }) => <div className="swatches"><input id="nation-colour" type="color" aria-label="Any colour" value={value} onChange={e => save(e.target.value)} />{SWATCH.map(s => <button key={s} style={{ background: s }} aria-label={'Colour ' + s} aria-pressed={s === value} onClick={() => save(s)} />)}</div>;
-export function Editor({ c }: { c: number }) {
+export const Editor = ({ c }: { c: number }) => <><Choice label="What to edit" value={ui.sheet} options={[['country', 'Country'], ['strength', 'Troops and weapons']]} set={sheet => set({ sheet })} />{ui.sheet === 'country' ? <Looks c={c} /> : <Strength c={c} />}</>;
+/** Add or take away divisions, aircraft, ships and warheads, a click each. Below that, every number can be typed. */
+function Strength({ c }: { c: number }) {
+  const k = C[c], D = divisions(c), lot = ui.lot * (ui.less ? -1 : 1), shore = hasCoast(c), here = ui.cell >= 0 && ctrl[ui.cell] === c ? ui.cell : k.cap; if (!k.alive || k.out) return <p className="dim">{k.name} has no government that could command an army.</p>;
+  const tile = (picture: ReactNode, name: string, have: number, f: (n: number) => void, times = 1, no = false) => <button key={name} disabled={ui.less ? have < 1 : no} onClick={() => change(() => f(lot * times), 'add' + name + c)}>{picture}<b key={have} title={full(have)}>{have < 1e6 ? full(have) : short(have)}</b><span>{name}<em>{lot < 0 ? '−' : '+'}{full(Math.abs(lot * times))}</em></span></button>, kind = (i: number) => tile(<Shape n={shapeOf(i)} />, kindName(i), k.arms[i], n => gain(c, i, n), 1, i >= PLANES && !shore), army = (i: number, icon: string, name: string) => tile(<Icon n={icon} />, name, D[i], n => setDivisions(c, i, n, here)), tiles = (L: ReactNode) => <div className={'tiles' + (ui.less ? ' less' : '')}>{L}</div>;
+  return <div className="editor"><div className="head"><Flag c={c} w={56} /><div><h2>{k.adj} forces</h2><p>{full(k.act)} troops in {full(D.reduce((a, b) => a + b, 0))} divisions</p></div></div>
+    <Choice label="Add or remove" value={ui.less ? 'less' : 'more'} options={[['more', 'Add'], ['less', 'Remove']]} set={v => set({ less: v === 'less' })} /><Choice label="How many with one click" value={String(ui.lot)} options={['1', '10', '100', '1000'].map((v): [string, string] => [v, full(+v)])} set={v => set({ lot: +v })} />
+    <h3>Divisions</h3>{tiles(<>{army(INF, 'infantry', 'Infantry')}{army(ARM, 'armour', 'Armoured')}{army(MEC, 'mechanised', 'Mechanised')}{army(ART, 'artillery', 'Artillery')}{tile(<Icon n="more" />, 'Reserve troops', k.pool, n => setStat(c, 'pool', Math.max(0, k.pool + n)), 1000)}{tile(<Icon n="nuke" />, 'Nuclear warheads', k.nukes, n => setStat(c, 'nukes', Math.max(0, k.nukes + n)))}</>)}
+    <p className="dim note">A new division has {full(fresh(c))} troops. {k.n0 ? `It appears in ${here >= 0 ? provName(here) : 'the capital'}. Click a place in the country to choose another.` : 'It takes the field when a war begins.'}{D.reduce((a, b) => a + b, 0) >= 240 && ' An army has 240 divisions at most, so more troops make them larger.'}</p>
+    <h3>Aircraft</h3>{tiles(KINDS.slice(0, PLANES).map((_, i) => kind(i)))}
+    <h3>Ships</h3>{tiles(KINDS.slice(PLANES).map((_, i) => kind(i + PLANES)))}{!shore && <p className="dim note">A country without a coast has no use for ships.</p>}
+    <h3>Exact numbers</h3><p className="dim note">Type any number. 500k and 2 million work too.</p>{NUMBERS.map(([key, t, unit]) => <label className="row" key={key}><span>{t}</span><NumberField id={'stat-' + key} value={k[key]} unit={unit} save={v => change(() => setStat(c, key, v), key + c)} /></label>)}
+    {LEVELS.map(([key, t]) => <label className="row" key={key}><span>{t}</span><input id={'stat-' + key} type="range" min={0} max={100} value={Math.round(k[key])} onChange={e => change(() => setStat(c, key, +e.target.value), key + c)} /><output>{Math.round(k[key])}</output></label>)}
+  </div>;
+}
+function Looks({ c }: { c: number }) {
   const k = C[c], [maker, show] = useState(false), edit = (o: Parameters<typeof dress>[1], field: string) => change(() => dress(c, o), field + c), seat = k.capCity >= 0 ? cities[k.capCity] : null;
   const towns = cities.filter(t => t.cell >= 0 && ctrl[t.cell] === c).sort((a, b) => b.pop - a.pop).slice(0, 60); if (seat && !towns.includes(seat)) towns.unshift(seat);
   return <div className="editor">
@@ -47,8 +65,6 @@ export function Editor({ c }: { c: number }) {
     <label className="row"><span>Capital</span><select id="nation-capital" value={seat ? seat.id : ''} onChange={e => change(() => { const t = cities[+e.target.value]; if (moveCapital(c, t.cell)) k.capCity = t.id; map.redraw(); })}>{!seat && <option value="" disabled>{k.cap >= 0 ? provName(k.cap) : 'None'}</option>}{towns.map(t => <option key={t.id} value={t.id}>{cityNow[t.id]}</option>)}</select></label>
     <h3>Map colour</h3><Colour value={k.color} save={color => edit({ color }, 'color')} />
     <h3>Flag</h3>{maker ? <FlagMaker flag={k.flag} save={flag => edit({ flag }, 'flag')} /> : <div className="line"><Flag c={c} w={64} /><button onClick={() => show(true)}>Change the flag</button></div>}
-    <h3>Strength</h3>{NUMBERS.map(([key, t]) => <label className="row" key={key}><span>{t}</span><NumberField id={'stat-' + key} value={k[key]} save={v => change(() => setStat(c, key, v), key + c)} /></label>)}
-    {LEVELS.map(([key, t]) => <label className="row" key={key}><span>{t}</span><input id={'stat-' + key} type="range" min={0} max={100} value={Math.round(k[key])} onChange={e => change(() => setStat(c, key, +e.target.value), key + c)} /><output>{Math.round(k[key])}</output></label>)}
     <h3>Leader picture</h3><div className="line">{ui.pictures[c] && <img className="leader" src={ui.pictures[c]} alt="" />}<label className="button file">{ui.pictures[c] ? 'Change it' : 'Add a picture for the scoreboard'}<input id="leader-file" type="file" accept="image/*" onChange={e => { readPicture(e.target.files?.[0], 160, 160, url => { ui.pictures[c] = url; bump(); }, true); e.target.value = ''; }} /></label></div>
     <h3>Borders</h3><button className="wide" onClick={() => change(() => restore(c))}>Restore the borders of the start</button>
   </div>;

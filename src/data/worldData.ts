@@ -4,11 +4,11 @@ import { area, bordersOn, day, type Test } from './history.ts';
 import * as T from './nations.ts';
 import type { Ideology } from './nations.ts';
 
-interface Modern { code: string; name: string; adj: string; leader: string; title: string; pop: number; gdp: number; ind: number; bud: number; act: number; res: number; par: number; air: number; ships: number; sea: number; nukes: number; tech: number; stab: number; color: string }
+interface Modern { code: string; name: string; adj: string; leader: string; title: string; pop: number; gdp: number; ind: number; bud: number; act: number; res: number; par: number; air: number; ships: number; sea: number; fleet?: number[]; nukes: number; tech: number; stab: number; color: string }
 declare global { var COUNTRIES: Modern[]; var ERAS: { Y: number[]; pop: Record<string, string>; gpc: Record<string, string>; YM: number[]; mil: Record<string, string>; lead: Record<string, string>; reg: Record<string, string>; nuk: Record<string, string> } }
 const MODERN = globalThis.COUNTRIES, E = globalThis.ERAS, NOW = 2015; // from this year on the present-day table is used
 
-export interface Nation { code: string; name: string; adj: string; color: string; flag: string; leader: string; title: string; ideo: Ideology; pop: number; gdp: number; ind: number; bud: number; act: number; res: number; air: number; ships: number; sea: number; nukes: number; tech: number; stab: number; cap: number; capCity: number; men: number }
+export interface Nation { code: string; name: string; adj: string; color: string; flag: string; leader: string; title: string; ideo: Ideology; pop: number; gdp: number; ind: number; bud: number; act: number; res: number; air: number; ships: number; sea: number; /** aircraft and ships by kind, in the order of KINDS in forces.ts */ arms: number[]; nukes: number; tech: number; stab: number; cap: number; capCity: number; men: number }
 /** A day in history. Per cell: owner and holder, the nation its people feel part of, how much they want out (0-100), whether it lies overseas from its capital, people (millions), economy and industry (billions), city size (thousands). */
 export interface World { date: number; year: number; nations: Nation[]; owner: Int16Array; ctrl: Int16Array; core: Int16Array; rest: Uint8Array; colony: Uint8Array; pop: Float32Array; gdp: Float32Array; ind: Float32Array; town: Float32Array; pacts: { name: string; m: number[] }[]; wars: { name: string; a: number[]; b: number[]; days: number }[]; views: [number, number, number][]; plans: { c: number; name: string; n: number; towns: number[] }[] }
 
@@ -34,6 +34,17 @@ const lead = new Map<string, [number, string][]>(); for (const c in E.lead) lead
 for (const l of list(T.LEADERS, /[;\n]/)) { const i = l.indexOf(' '), c = l.slice(0, i); lead.set(c, [...lead.get(c) || [], ...l.slice(i + 1).split('|').map((x): [number, string] => { const j = x.indexOf(' '); return [day(x.slice(0, j)), x.slice(j + 1)]; })].sort((a, b) => a[0] - b[0])); }
 const pick = (s: string | undefined, Y: number[], y: number) => { if (!s) return null; const v = s.split(','), c: Curve = []; v.forEach((x, i) => { if (x) c.push([Y[i], +x]); }); return c.length ? at(c, y) : null; };
 const army = (code: string, y: number) => { const s = E.mil[code]; if (!s) return null; const A: Curve = [], B: Curve = []; s.split(',').forEach((x, i) => { if (!x) return; const [a, b] = x.split(':'); if (a) A.push([E.YM[i], +a]); if (b) B.push([E.YM[i], +b]); }); return A.length && y > A[0][0] - 2 && y < A[A.length - 1][0] + 4 ? [at(A, y), B.length ? at(B, y) : 0] : null; };
+
+/** Share a whole number out in proportion. The parts always add up. */
+export function split(n: number, w: number[]) { const sum = w.reduce((a, b) => a + b, 0); if (!(sum > 0)) return w.map(() => 0); const out = w.map(v => Math.floor(n * v / sum)), next = w.map((v, i): [number, number] => [n * v / sum - out[i], i]).sort((a, b) => b[0] - a[0]); let left = Math.round(n - out.reduce((a, b) => a + b, 0)); for (const [, i] of next) if (left-- > 0) out[i]++; return out; }
+const HEAVY: Record<string, number> = { USA: 140, RUS: 120, CHN: 220 }; // the only real bomber fleets of today
+/** How air forces and navies of a time were made up: attack aircraft and bombers, then carriers (for those who had any), battleships and cruisers, destroyers, frigates. The rest are fighters and submarines. */
+const MIX = [[1914, .3, .05, 0, .3, .4, .15], [1918, .3, .15, .01, .25, .42, .1], [1936, .25, .28, .015, .2, .42, .13], [1945, .25, .3, .05, .1, .35, .3], [1962, .3, .12, .03, .08, .35, .27], [1991, .36, .04, .03, .05, .22, .45]], mix = (k: number, y: number) => at(MIX.map((m): [number, number] => [m[0], m[k]]), y);
+/** Aircraft and ships by kind. Today's ships are counted in the source, everything else is shared out the way it was done at the time. */
+export function arsenal(code: string, y: number, air: number, ships: number) {
+  const now = y >= NOW, real = now ? MODERN[idx(code)]?.fleet : undefined, heavy = now ? Math.min(air, HEAVY[code] || 0) : Math.round(air * mix(2, y) * (y > 1955 && air < 1500 ? .1 : 1)), strike = Math.round((air - heavy) * (now ? .36 : mix(1, y)));
+  const flat = y > 1918 && /^(USA|GBR|JPN|FRA)$/.test(code) || y > 1975 && code === 'RUS' ? mix(3, y) : 0, w = [flat, mix(4, y), mix(5, y), mix(6, y)]; return [air - heavy - strike, strike, heavy, ...split(ships, real || [...w, 1 - w.reduce((a, b) => a + b, 0)])];
+}
 
 // colours that belong to a regime rather than to a country
 const HUES = table(`RUS 1917.11.7=#5f8f6b; 1991.12.26=#b4473d
@@ -89,11 +100,11 @@ export function worldOn(date: number): World {
     if (!ideo) { const g = E.reg[code]?.split(',').filter(q => +q.slice(0, 4) <= y).pop(); ideo = g && 'dl'.includes(g[4]) || !g && (r || (m?.stab ?? 0) > 70) ? 'democracy' : 'autocracy'; }
     const mil = now && m ? null : army(code, y), curve = (c: Map<string, Curve>, end: number | undefined, fade = 0) => { const q = c.get(code); return q ? at(end === undefined ? q : [...q, [2025, end]], y) * (fade ? cl(1 - (q[0][0] - y) / fade, 0, 1) : 1) : null; }, hand = men.filter(q => q[0] === code).map(q => q[1]), stretch = hand.find(q => y >= q[0][0] && y <= q[q.length - 1][0]);
     const act = !s.held ? 0 : now && m ? m.act : Math.round((stretch ? at(stretch, y) : mil?.[0] ?? (hand.length ? at([...hand[hand.length - 1], [2025, m ? m.act / 1e3 : 0]], y) : s.men * 1.6)) * 1e3), bud = now && m ? m.bud : mil?.[1] || act / 1e6 * 20 * (.2 + rich), draft = y < 1950 ? /^(GBR|USA|CAN|AUS|NZL|ZAF|IND|CHN)$/.test(code) ? .012 : .04 : .014;
-    const w = curve(sea, m?.sea, 20) ?? (m ? m.sea * (y < 1950 ? .3 : .8) : 0), who = lead.get(code)?.filter(q => q[0] <= date).pop(), known = now && m && y >= 2024 || !lead.has(code) && m && now, on = s.held ? 1 : 0;
+    const w = curve(sea, m?.sea, 20) ?? (m ? m.sea * (y < 1950 ? .3 : .8) : 0), who = lead.get(code)?.filter(q => q[0] <= date).pop(), known = now && m && y >= 2024 || !lead.has(code) && m && now, on = s.held ? 1 : 0, planes = on * Math.round(now && m ? m.air : curve(air, m?.air, 8) ?? (m ? m.air * (y < 1935 ? 0 : y < 1955 ? .4 : 1.1) : 0)), hulls = on * Math.round(now && m ? m.ships : w / (y < 1930 ? 5 : y < 1950 ? 4.3 : 6.5));
     return {
       code, name: name || m?.name || x?.[1] || r[0], adj: adj || m?.adj || x?.[2] || r[1], color: until(HUES.get(code), date) || m?.color || x?.[3] || r[2], flag: until(flags.get(code), date) || (m ? code : x?.[5] || r[3]),
       leader: known ? m.leader : who && (y < 2016 || who[0] > 20160000) && (s.own > 0 || !m) ? who[1] : '', title: known ? m.title : '', ideo, pop: s.pop, gdp: s.gdp, ind: s.ind, bud, act,
-      res: now && m ? Math.round(m.res + m.par * .5) : Math.round(s.men * 1e6 * draft * (s.men > 150 ? .5 : 1)), air: on * Math.round(now && m ? m.air : curve(air, m?.air, 8) ?? (m ? m.air * (y < 1935 ? 0 : y < 1955 ? .4 : 1.1) : 0)), sea: on * Math.round(now && m ? m.sea : w), ships: on * Math.round(now && m ? m.ships : w / (y < 1930 ? 5 : y < 1950 ? 4.3 : 6.5)),
+      res: now && m ? Math.round(m.res + m.par * .5) : Math.round(s.men * 1e6 * draft * (s.men > 150 ? .5 : 1)), air: planes, sea: on * Math.round(now && m ? m.sea : w), ships: hulls, arms: arsenal(code, y, planes, hulls),
       nukes: m ? y >= 2026 ? m.nukes : +(E.nuk[code]?.split(',').filter(q => +q.slice(0, 4) <= y).pop()?.slice(5) ?? 0) : 0, tech: Math.round(now && m ? m.tech : curve(tech, m?.tech) ?? Math.min(80, 12 + 64 * Math.min(1, rich) ** .55)), stab: Math.round(now && m ? m.stab : curve(calm, m?.stab) ?? ({ democracy: 60, monarchy: 54, autocracy: 50, communism: 58, fascism: 62, theocracy: 52 })[ideo] + 18 * Math.min(1, rich)),
       cap: cap[i], capCity: capCity[i], men: s.men
     };

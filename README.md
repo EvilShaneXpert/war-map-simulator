@@ -2,14 +2,15 @@
 
 A grand-strategy war map of today's world. Start any war, or several at once,
 and watch every side take its own colour while the front line creeps and
-flashes. Draw the attacks, paint borders and front lines, launch nuclear
-strikes, and decide at the peace conference who gets what. Or switch on AI auto-war and watch countries form
-alliances, encircle armies and take land on their own. Made for screen-recording
-war videos.
+flashes, jets fight over it and fleets meet at sea. Draw the attacks, send air
+raids and fleets, paint borders and front lines, launch nuclear strikes, and
+decide at the peace conference who gets what. Or switch on AI auto-war and watch
+countries form alliances, encircle armies and take land on their own. Made for
+screen-recording war videos.
 
 **Play it: <https://evilshanexpert.github.io/war-map-simulator/>** (nothing to install)
 
-![A made-up war of India against four neighbours at once: the rest of the world is dark, India is red and each enemy has its own colour, with land already taken in a lighter shade and exact troop numbers on every front](public/preview.jpg)
+![A made-up war of Turkey against four countries at once: Greece, Bulgaria and Cyprus fight as one side and Syria on its own, with fronts and troop numbers on land, fleets fighting in the Aegean, aircraft overhead and troops arriving from allies](public/preview.jpg)
 
 This is a game. The figures are approximate, and nothing in it predicts a real
 event.
@@ -18,16 +19,21 @@ event.
 
 | To do this | Use this |
 | --- | --- |
-| Start a war | **War**: click the attacker, then its target, then **Start the war**. **With all allies** brings in both alliances |
+| Start a war | **War**: click the attacker, then its target, then **Start the war**. Choose what allies do: stay out, send troops, or join in |
+| Help a country at war | Click it, then **Help an ally**, or let its friends do it: **Allies at peace send troops** under **Wars** |
 | Fight several countries at once | **War**: click every target before you start. Each one becomes a war of its own with its own front and its own peace. Countries that are allied with each other fight together |
 | Attack | **Attack**: drag from a country into its target. Across water it becomes a landing |
+| Bomb a country | **Air raid**: click the country that sends its aircraft, then a target |
+| Send a fleet | **Fleet**: click a fleet or its country, then where it should sail |
+| Build aircraft and ships | **Air Forces** and **Navies**: click a country, then **Build**. Orders are here too: decide alone, attack or defend, blockade or guard |
+| Follow the fighting | **Air Battles** and **Naval Battles**: what is going on now, and who lost what |
 | Hold a line | **Defend**: drag along the ground a country at war should hold |
 | Form an alliance | **Alliance**: click the two countries |
 | Move borders or a front | **Borders**: drag from a country into its neighbour. *Border* changes the owner for good, *Front line* only who holds the land |
 | Spark an uprising | **Riot**: click a state |
 | Create a country | **New nation**: click or drag over the states it should have |
 | Launch a nuclear strike | **Nuke**: click a country with warheads, then a target |
-| Change a country | Click it and open **Edit**: name, leader, ideology, capital, colour, flag, army, economy and stability |
+| Change a country | Click it and open **Edit**: name, leader, ideology, capital, colour, flag, economy and stability. **Troops and weapons** adds or removes divisions, aircraft, ships and warheads at once |
 | Make peace | The peace conference opens when a country is beaten, or any time under **Wars**. Click states to annex them, hand them back, free them or give them to a new nation, or make a whole country a puppet |
 | Let countries fight on their own | Switch on **AI auto-war** |
 | Record a video | **Clean view** hides the menus. The options menu decides what stays on screen |
@@ -36,6 +42,16 @@ Mountains, rivers and cities help the defender. Divisions cut off from their
 capital run out of supplies and collapse, so encircle them. Long wars and
 blockaded ports tire a country out, unrest grows, and occupied states rise up
 and can win their independence.
+
+Every country has the aircraft and ships it has today, and uses them by itself.
+Fighters stop enemy raids, attack aircraft hit divisions and bombers wreck
+industry. Fleets hunt each other, protect landings and blockade ports, and
+carriers bring their own aircraft. What is lost stays lost until factories and
+shipyards have replaced it, which takes months, and only a country with a coast
+can build ships.
+
+Allies who fight the same enemy fight side by side, and friends who are at peace
+can send troops from their reserves, which fight under their own flag.
 
 A nuclear missile flies from the launching country to its target while the clock
 waits. The strike wipes out the divisions around it, leaves a crater, ruins the
@@ -65,8 +81,8 @@ woods and fields of the closest view are decoration, not real places.
 
 At 1x a second is one day, at 2x two and a half, at 5x eight and at 10x thirty.
 
-Keys: Space plays and pauses. 1, 2, 5 and 0 set the speed (0 is 10x). V, A, D, W,
-L, X, R, C and N pick a tool. M changes the map colours, H is Clean view, Ctrl+Z
+Keys: Space plays and pauses. 1, 2, 5 and 0 set the speed (0 is 10x). V, A, D, B,
+F, W, L, X, R, C and N pick a tool. M changes the map colours, H is Clean view, Ctrl+Z
 undoes and Esc puts a tool away.
 
 The game saves itself in the browser you play in. The options menu opens your
@@ -96,7 +112,9 @@ push.
 | --- | --- |
 | `src/data/` | The world on any day: countries, borders, front lines, alliances, wars (`worldData.ts` puts it together) |
 | `src/engine/SimulationEngine.ts`, `war.ts`, `politics.ts`, `AICommander.ts`, `TreatySystem.ts` | The engine: the clock and saving, movement and battles, unrest and diplomacy, the AI, peace terms |
+| `src/engine/forces.ts`, `airwar.ts`, `seawar.ts`, `aid.ts` | Building and losing aircraft and ships, air raids and dogfights, fleets and sea battles, troops sent to allies |
 | `src/engine/MapRenderer.ts`, `frontline.ts`, `camps.ts`, `overlay.ts`, `labels.ts`, `sprites.ts`, `VFXEngine.ts` | Drawing the map with PixiJS: land, the moving front, side colours, counters, names, nuclear strikes |
+| `src/engine/planes.ts`, `warships.ts`, `craft.ts`, `sparks.ts` | Drawing aircraft, ships, their battles, shots, smoke and explosions |
 | `src/components/`, `store.ts`, `input.ts` | The interface (`HUD.tsx`) and everything the player can do |
 | `public/` | The map (3,461 states, 6,661 cities), country figures and flags |
 | `tools/` | Scripts that made the data files from the sources below |
@@ -114,7 +132,8 @@ push.
   (Bolt and van Zanden), IMF 2026 for today.
 - Armies: [Correlates of War](https://correlatesofwar.org/), National Material
   Capabilities 7.0. Today: IISS for troops, aircraft and ships, SIPRI 2025 for
-  budgets.
+  budgets. Ships are counted by type; how many aircraft are fighters, attack
+  aircraft or bombers is an estimate.
 - Nuclear warheads: Federation of American Scientists 2026, via Our World in Data.
 - Governments and stability: V-Dem 2026, via Our World in Data, and the World Bank.
 - Leaders: Archigos 4.1 (Goemans, Gleditsch and Chiozza). Today: Wikipedia

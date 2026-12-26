@@ -1,18 +1,21 @@
 // The war on the map: theatre totals, unit counters, arrows, landings, battles, pockets, unrest, and short captions when something big happens.
 import { arc, cities, cityOf, cl, cx, cy, dxw, nbs, place } from './geo.ts';
-import { C, G, at, capOf, ctrl, isF, isH, nm, onNews, rad, type Unit } from './state.ts';
+import { C, G, at, capOf, ctrl, isF, isH, nm, nth, onNews, rad, type Op, type Unit } from './state.ts';
 import { HUES } from './camps.ts';
 import { strength } from './war.ts';
 import { calm, cam, ease, lerp, scale, toScreen, unroll, view, visible } from './camera.ts';
 import { FULL, cellArcs, landArcs } from './shapes.ts';
 import { Arrows, Sprites, ink, wide, type Icon, type RGB } from './sprites.ts';
 import { block, clash, counters, freshBoxes, seatId, spot } from './labels.ts';
+import * as sparks from './sparks.ts';
+import * as sea from './warships.ts';
+import * as sky from './planes.ts';
 
 const WHITE = ink('#fff'), DARK = ink('#070a10', .92), fmt = (n: number) => Math.round(n).toLocaleString('en-US'), brief = (n: number) => n >= 999500 ? (n / 1e6).toFixed(1) + 'M' : n >= 9950 ? Math.round(n / 1000) + 'K' : n >= 1000 ? (n / 1000).toFixed(1) + 'K' : fmt(n);
 /** The war colour of a country, as a place in HUES. */
 const sideFor = (c: number) => Math.max(0, C[c].hue), total = (us: Unit[]) => us.reduce((s, u) => s + u.men, 0);
-/** The country with the most troops among these divisions. */
-const chief = (us: Unit[]) => { const n = new Map<number, number>(); let best = us[0].c; for (const u of us) n.set(u.c, (n.get(u.c) || 0) + u.men); for (const [c, m] of n) if (m > n.get(best)!) best = c; return best; };
+/** The country with the most troops among these divisions; those an ally sent count as his. */
+const chief = (us: Unit[]) => { const n = new Map<number, number>(); let best = us[0].from ?? us[0].c; for (const u of us) n.set(u.from ?? u.c, (n.get(u.from ?? u.c) || 0) + u.men); for (const [c, m] of n) if (m > n.get(best)!) best = c; return best; };
 /** Counted up whenever the game has finished a step. */
 export const beat = { n: 0 };
 
@@ -77,7 +80,7 @@ function group(lod: number, k: number) { // k: the scale it is laid out for, a l
     if (best) Object.assign(best, q, { on: true }); else chips.push({ ...q, side, lod, x: q.to[0], y: q.to[1], nx: q.to[2], ny: q.to[3], a: 0, on: true });
   }
 }
-const SIGN: Icon[] = ['infantry', 'armour', 'artillery', 'mechanised'], KIND = ['Infantry', 'Armoured', 'Artillery', 'Mechanised'], nth = (n: number) => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'), good = (o: number): RGB => o > .6 ? [122, 200, 120] : o > .3 ? [240, 190, 80] : [236, 90, 70];
+const SIGN: Icon[] = ['infantry', 'armour', 'artillery', 'mechanised'], KIND = ['Infantry', 'Armoured', 'Artillery', 'Mechanised'], good = (o: number): RGB => o > .6 ? [122, 200, 120] : o > .3 ? [240, 190, 80] : [236, 90, 70];
 function face(S: Sprites, q: Chip, x: number, y: number, a: number) {
   const [w, h] = SIZE[q.lod], { us } = q, n = us.length, men = total(us), c = chief(us), hot = us.some(u => u.tgt >= 0), org = cl(us.reduce((s, u) => s + u.org, 0) / n, 0, 1), edge = HUES[q.side].edge, l = x - w / 2, white = ink('#fff', a), grey = ink('#a9b4c0', a), top = [0, 0, 0, 0]; for (const u of us) top[u.k]++; const k = top.indexOf(Math.max(...top));
   const bar = (bx: number, by: number, bw: number, bh: number, v: number, c: RGB) => { S.box(bx + bw / 2, by, bw, bh, bh / 2, ink('#33404f', a)); if (v * bw > 1) S.box(bx + v * bw / 2, by, v * bw, bh, bh / 2, ink(c, a)); };
@@ -120,15 +123,22 @@ function arrow(A: Arrows, S: Sprites, P: [number, number][], half: number, c: RG
 }
 /** A way from cell to cell, drawn out into one sweep. */
 function sweep(L: [number, number][], n: number) { while (n--) L = L.map((p, i) => i && i < L.length - 1 ? [p[0] + (dxw(L[i - 1][0] - p[0]) + dxw(L[i + 1][0] - p[0])) / 4, (L[i - 1][1] + 2 * p[1] + L[i + 1][1]) / 4] : p); return L; }
-function drawOps(A: Arrows, S: Sprites, night: number) {
+/** Crossings as they are shown: how far the ships have come, which takes a few seconds even where the way is short. */
+const ways = new Map<Op, { at: number; a: number; men: number; P?: [number, number][] }>();
+function drawOps(A: Arrows, S: Sprites, night: number, sec: number) {
   for (const o of G.ops) {
     const c = HUES[sideFor(o.c)].edge, name = o.name.replace(/^Operation /, ''), see = o.user ? 1 : 1 - .5 * night, grow = calm.matches ? 1 : ease(0, 900, age(o));
     if (o.kind === 'arrow') { const all = [o.base, ...o.path], P = unroll(sweep(all.slice(Math.max(0, o.k - 2)).map((i): [number, number] => [cx[i], cy[i]]), 5)); if (visible(P)) arrow(A, S, P, cl((4.8 + Math.sqrt(o.path.length) * .85) * cl(cam.z, .55, 1.5), 3.5, 12) * (.5 + .5 * see), c, name, o.user, grow, see); }
-    else if (o.kind === 'naval' && !o.quiet) { // the crossing as one sweeping arrow, with the fleet on its way along it
-      const P = unroll(sweep(o.pts, 6)); if (!visible(P)) continue; arrow(A, S, P, cl(5.5 * cl(cam.z, .6, 1.6), 3.5, 8), c, name, o.user, grow);
-      const D = [0]; for (let i = 1; i < P.length; i++) D.push(D[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1])); const d = o.prog * D[D.length - 1]; let i = 1; while (i < D.length - 1 && D[i] < d) i++; const t = (d - D[i - 1]) / (D[i] - D[i - 1] || 1), men = brief(G.units.reduce((s, u) => s + (u.op === o.id ? u.men : 0), 0)), w = 56 + wide(men, 'bold') * 12.5, x = lerp(P[i - 1][0], P[i][0], t), y = lerp(P[i - 1][1], P[i][1], t);
-      S.box(x, y, w, 22, 4, ink('#0f151e', .96), ink(c), 1.5); S.flag(o.c, x - w / 2 + 14, y, 18, 13.5, { round: 1.5 }); S.icon('ship', x - w / 2 + 36, y, 18, ink('#cfe0f4')); S.text(men, x + w / 2 - 7, y, 12.5, WHITE, { face: 'bold', align: 1 });
-    } else if (o.kind === 'line' && o.user) { const P = unroll(o.all.map((i): [number, number] => [cx[i], cy[i]])); if (visible(P)) { S.path(P, 6.5, ink('#0a0e15', .9)); S.path(P, 3.4, ink('#f4efe0'), 9, 7); } }
+    else if (o.kind === 'naval') { if (!ways.has(o)) ways.set(o, { at: 0, a: 1, men: 0 }); }
+    else if (o.kind === 'line' && o.user) { const P = unroll(o.all.map((i): [number, number] => [cx[i], cy[i]])); if (visible(P)) { S.path(P, 6.5, ink('#0a0e15', .9)); S.path(P, 3.4, ink('#f4efe0'), 9, 7); } }
+  }
+  const men = new Map<number, number>(); if (ways.size) for (const u of G.units) if (u.op) men.set(u.op, (men.get(u.op) || 0) + u.men);
+  for (const [o, w] of ways) { // a landing is one sweeping arrow with the ships on their way along it; those that only bring more troops go without one
+    const landed = o.stage === 'land', to = landed ? 1 : o.stage === 'sail' ? o.prog : 0, on = G.ops.includes(o); w.at += calm.matches ? to - w.at : Math.min((to - w.at) * Math.min(1, sec * 4), sec / 2.4); if (landed ? w.at > .985 : !on) w.a -= sec * 1.8; if (w.a <= 0) { if (on) w.a = 0; else ways.delete(o); continue; }
+    const P = unroll(w.P ??= sweep(o.pts, 6)); if (!visible(P)) continue; const c = HUES[sideFor(o.c)].edge, half = cl(5.5 * cl(cam.z, .6, 1.6), 3.5, 8); if (!o.quiet) arrow(A, S, P, half, c, o.name.replace(/^Operation /, ''), o.user, calm.matches ? 1 : ease(0, 900, age(o)), w.a);
+      const D = [0]; for (let i = 1; i < P.length; i++) D.push(D[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1])); const spot = (d: number): [number, number, number] => { let i = 1; while (i < D.length - 1 && D[i] < d) i++; const t = (d - D[i - 1]) / (D[i] - D[i - 1] || 1), [ax, ay] = P[i - 1], [bx, by] = P[i]; return [lerp(ax, bx, t), lerp(ay, by, t), Math.atan2(by - ay, bx - ax)]; };
+      const d = w.at * D[D.length - 1], s = sparks.big(), sails = o.stage !== 'gather'; w.men = on && men.get(o.id) || w.men; if (sails && cam.z > .3) for (let j = cl(Math.round(w.men / 14000), 2, 5) - 1; j >= 0; j--) if (d > j * 44 * s) sea.troopship(S, ...spot(d - j * 44 * s), o.c, w.a);
+    if (!o.quiet) { const [x, y0] = spot(d); sparks.plate(S, x, y0 - (sails ? 18 * s + 12 : 0), 21, c, w.a, [o.c, '@ship', brief(w.men)], false); }
   }
 }
 
@@ -147,11 +157,15 @@ function drawUnrest(S: Sprites, t: number) {
   for (const w of G.wars) if (w.rebel) { const c = C[w.lead[0]]; if (c.cap < 0 || cam.z < .3) continue; const [x, y] = toScreen(cx[c.cap], cy[c.cap]); if (x < -90 || x > view.w + 90 || y < -40 || y > view.h + 40) continue; const text = w.name, tw = wide(text) * 11.5; if (!clash(x - tw / 2, y - 42, tw, 15)) S.text(text, x, y - 34, 11.5, ink('#ffc9a6'), { line: DARK, rim: 2.8 }); }
 }
 const fx: { x: number; y: number; t: number; life: number; title?: string; sub?: string; ink?: string; big?: boolean }[] = [];
-export const lively = () => fx.length > 0 || G.riots.length > 0 || G.nukes.some(n => G.t - n.t < 12); // embers glow for twelve days
+export const lively = () => fx.length > 0 || sea.busy() || sparks.clock.rate > 0 && (G.fleets.length > 0 || sky.busy() || sparks.busy()) || G.riots.length > 0 || G.nukes.some(n => G.t - n.t < 12); // embers glow for twelve days
+/** Leave no aircraft, ship or smoke behind from another world. */
+export const forget = () => { sparks.clear(); sea.clear(); sky.clear(); ways.clear(); };
+/** A caption over a place on the map, for a few seconds. */
+export const shout = (x: number, y: number, title: string, ink: string, sub?: string, big = false) => { fx.push({ x, y, t: performance.now(), life: big ? 4400 : 3400, title, ink, big, sub }); if (fx.length > 5) fx.shift(); };
 onNews(e => {
-  if (e.cell < 0) return; const p = { x: cx[e.cell], y: cy[e.cell], t: performance.now(), life: 3600 }, say = (title: string, ink = '#ff6a5a', big = false, sub?: string) => fx.push({ ...p, title, ink, big, sub, life: big ? 4400 : 3400 }), N = (k: number) => nm(e.who[k]).replace(/^the /, '').toUpperCase();
+  if (e.cell < 0) return; const say = (title: string, ink = '#ff6a5a', big = false, sub?: string) => shout(cx[e.cell], cy[e.cell], title, ink, sub, big), N = (k: number) => nm(e.who[k]).replace(/^the /, '').toUpperCase();
   if (e.type === 'crushed' && (e.n || 0) >= 3) say('POCKET DESTROYED', '#ff6a5a', false, `${e.n} ${C[e.who.at(-1)!].adj} divisions`); else if (e.type === 'capital') say(place(e.cell).toUpperCase() + ' HAS FALLEN', '#ff6a5a', true);
-  else if (e.type === 'capit' && e.big > 1) say(N(1) + ' CAPITULATES', '#ffffff', true); else if (e.type === 'uprising') say('UPRISING', '#ffb27a', false, C[e.who[0]].name); else if (e.type === 'independence') say(N(0) + ' IS INDEPENDENT', '#ffe08a', true); else if (e.type === 'collapse') say('REVOLUTION', '#ffb27a', true, C[e.who[0]].name); else if (e.type === 'founded') say(N(0) + ' IS FOUNDED', '#ffe08a', true); if (fx.length > 5) fx.shift();
+  else if (e.type === 'capit' && e.big > 1) say(N(1) + ' CAPITULATES', '#ffffff', true); else if (e.type === 'uprising') say('UPRISING', '#ffb27a', false, C[e.who[0]].name); else if (e.type === 'independence') say(N(0) + ' IS INDEPENDENT', '#ffe08a', true); else if (e.type === 'collapse') say('REVOLUTION', '#ffb27a', true, C[e.who[0]].name); else if (e.type === 'founded') say(N(0) + ' IS FOUNDED', '#ffe08a', true);
 });
 export function drawEffects(S: Sprites, t: number) {
   for (const p of G.pockets) { if (!p.told || p.n < 4 && cam.z < .7) continue; const [x, y0] = toScreen(p.x, p.y); if (x < -80 || x > view.w + 80 || y0 < -40 || y0 > view.h + 40) continue; const up = [0, -38, 40, -70, 72].find(d => !clash(x - 65, y0 + d - 26, 130, 34)); if (up === undefined) continue; const y = y0 + up; S.text('ENCIRCLED', x, y - 15, 12.5, ink('#ffd25e'), { face: 'bold', line: ink('#1a0f00', .95), rim: 3.4, gap: .6 }); S.text(`${p.n} division${p.n > 1 ? 's' : ''} · ≈${fmt(Math.max(100, Math.round(p.men / 1000) * 1000))}`, x, y, 11, WHITE, { line: DARK, rim: 2.8 }); }
@@ -162,7 +176,8 @@ export function drawEffects(S: Sprites, t: number) {
   }
 }
 export function drawWar({ arrows, war, top }: { arrows: Arrows; war: Sprites; top: Sprites }, dt: number, units: boolean, sketch: { kind: '' | 'arrow' | 'line'; pts: [number, number][]; ink: RGB }, night: number) { // in the dark the front itself shows the fighting, and counters wait until one looks closer
-  freshBoxes(); drawUnrest(top, performance.now()); if (G.wars.length) { switchOver(dt, night); drawOps(arrows, war, night); if (units) drawUnits(war, dt); drawBattles(top, night > .5 && cam.z < 1.75); drawTheatres(top, dt, units); }
+  const real = Math.min(.05, dt / 1000), sec = real * sparks.clock.rate; sparks.tick(sec); freshBoxes(); drawUnrest(top, performance.now()); if (G.wars.length) { switchOver(dt, night); drawOps(arrows, war, night, sec); } else ways.clear(); sea.drawFleets(war, sec, real, units);
+  if (G.wars.length) { if (units) drawUnits(war, dt); drawBattles(top, night > .5 && cam.z < 1.75); drawTheatres(top, dt, units); if (units) sky.drawSkies(top, sec); } sky.drawPlanes(top, sec); sparks.drawSparks(top);
   if (sketch.pts.length) { const P = unroll(sketch.pts); if (sketch.kind === 'arrow') arrow(arrows, war, P, 9, sketch.ink, '', true); else { top.path(P, 7, ink('#080b12', .55)); top.path(P, 3.4, WHITE); } }
 }
 

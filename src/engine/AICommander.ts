@@ -14,16 +14,19 @@ export function needs() {
 export function assign(c: number) {
   const b = C[c].bloc; if (!b) return; const mine = G.units.filter(u => u.c === c && !u.op && !u.sea && u.tgt < 0); if (!mine.length) return;
   const F = G.front.filter(f => isF(c, ctrl[f])), byComp = new Map<number, number[]>(); for (const f of F) { const k = on(b, f); (byComp.get(k) || byComp.set(k, []).get(k)!).push(f); }
-  const cap = C[c].cap; if (cap >= 0 && ctrl[cap] === c && !mine.some(u => (u.path.length ? u.to : u.cell) === cap)) { const u = mine.reduce((a, u) => dist(u.cell, cap) < dist(a.cell, cap) ? u : a); if (goTo(u, cap)) u.home = 1; }
+  const cap = C[c].cap; if (cap >= 0 && ctrl[cap] === c && !mine.some(u => (u.path.length ? u.to : u.cell) === cap)) { const near = mine.filter(u => on(b, u.cell) === on(b, cap)), u = near.length ? near.reduce((a, u) => dist(u.cell, cap) < dist(a.cell, cap) ? u : a) : null; if (u && goTo(u, cap)) u.home = 1; }
+  // an army without a front of its own goes a long way to stand beside its friends, but leaves a third of its divisions at home
+  const own = F.some(f => ctrl[f] === c), way = own ? 420 : 1500; let lend = own ? 999 : Math.ceil(C[c].nu * .65) - mine.filter(u => frontOf[u.path.length ? u.to : u.cell]).length;
   let quiet: Map<number, number[]> | null = null;
   for (const u of mine) {
     if (u.home) { if ((u.path.length ? u.to : u.cell) === cap && ctrl[cap] === c) continue; u.home = 0; }
-    const cur = u.path.length ? u.to : u.cell, here = frontOf[cur] ? need[cur] + 1 : -1.2, k = on(b, u.cell); if (frontOf[cur] ? here > .35 && rnd() < .7 : u.org < .4) continue; const L = byComp.get(k);
+    const cur = u.path.length ? u.to : u.cell, here = frontOf[cur] ? need[cur] + 1 : -1.2 - Math.max(0, at[u.cell].length - 6) * .5, // a crowd in the rear goes to the front even where that is full
+       k = on(b, u.cell); if (frontOf[cur] ? here > .35 && rnd() < .7 : u.org < .4) continue; const L = byComp.get(k);
     if (!L) { // no enemy on this landmass: guard cities and coasts
       if (u.path.length || rnd() < .8) continue; quiet ||= new Map(); let g = quiet.get(k); if (!g) { g = []; for (let i = 0; i < N; i++) if (ctrl[i] === c && value[i] > 1.2 && on(b, i) === k) g.push(i); g.sort((p, q) => value[q] * (1 + coast[q]) - value[p] * (1 + coast[p])); g = g.slice(0, 24); quiet.set(k, g); } if (g.length) goTo(u, g[(rnd() ** 1.7 * g.length) | 0]); continue;
     }
-    let best = -1, bs = here + .5; for (const f of L) { const s = need[f] - dist(u.cell, f) / 420; if (s > bs) { bs = s; best = f; } }
-    if (best >= 0 && best !== cur && goTo(u, best)) { need[best]--; if (frontOf[cur]) need[cur]++; }
+    if (!frontOf[cur] && lend <= 0) continue; let best = -1, bs = here + .5; for (const f of L) { const s = need[f] - dist(u.cell, f) / way; if (s > bs) { bs = s; best = f; } }
+    if (best >= 0 && best !== cur && goTo(u, best)) { need[best]--; if (frontOf[cur]) need[cur]++; else lend--; }
   }
 }
 const noise = (i: number, k: number) => { const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
@@ -65,7 +68,7 @@ export function planOffensive(c: number) {
 }
 /** Troops with nothing to do at home cross to the front by way of a friendly harbour. An invasion by sea is planned only where the two sides share no front at all: one at a time, by the strongest navy, once it rules the waves. */
 export function planSea(c: number) {
-  const k = C[c], b = k.bloc; if (!b || !k.sea || !b.seaOk || k.stance === 'hold' || atSea(c) >= seaCap(c) || G.ops.some(o => o.c === c && o.kind === 'naval')) return;
+  const k = C[c], b = k.bloc; if (!b || !b.seaOk || k.stance === 'hold' || atSea(c) >= seaCap(c) || G.ops.filter(o => o.c === c && o.kind === 'naval').length >= (k.sea > 250 ? 3 : 1)) return;
   const spare = new Map<number, number>(); for (const u of G.units) if (u.c === c && !u.op && !u.sea) { const q = on(b, u.cell); spare.set(q, (spare.get(q) || 0) + 1); } let home = -1, most = Math.min(2.5, k.nu * .4); for (const [q, n] of spare) { const v = q < 0 ? 0 : n - b.list[q].front * 1.3; if (v > most) { most = v; home = q; } } if (home < 0) return;
   const base = G.units.find(u => u.c === c && !u.sea && on(b, u.cell) === home)!.cell, ours = G.front.filter(f => isF(c, ctrl[f])), far = ours.filter(f => { const q = landOf(b, f); return q >= 0 && q !== home; });
   if (far.length) { // keep crossing until the force over there can win
@@ -73,7 +76,7 @@ export function planSea(c: number) {
     if (!want.length && us >= them * 1.8) return; const f = pick(want.length ? want : far), q = landOf(b, f); if (q < 0) return; let best = -1, bs = -1e9; for (let i = 0; i < N; i++) if (coast[i] && on(b, i) === q) { const s = Math.min(6, value[i]) + (isF(c, owner[i]) ? 8 : 0) - (frontOf[i] ? 6 : 0) - dist(i, f) / 350; if (s > bs) { bs = s; best = i; } }
     if (best >= 0) { const op = naval(c, best, { base }); if (op) op.quiet = true; } return;
   }
-  if (ours.length || b.own < b.foe * 1.2 || k.ratio < .9 || b.mem.some(d => C[d].sea > k.sea) || G.ops.some(o => o.kind === 'naval' && !o.quiet && isF(c, o.c)) || !warsOf(c).some(w => G.t - w.t0 > 20) || rnd() > .4) return;
+  if (ours.length || !k.sea || G.ops.some(o => o.c === c && o.kind === 'naval') || b.own < b.foe * 1.2 || k.ratio < .9 || b.mem.some(d => C[d].sea > k.sea) || G.ops.some(o => o.kind === 'naval' && !o.quiet && isF(c, o.c)) || !warsOf(c).some(w => G.t - w.t0 > 20) || rnd() > .4) return;
   const range = k.sea > 250 ? 2e4 : k.sea > 60 ? 3500 : 1500; let best = -1, bs = -1e9; for (let i = 0; i < N; i++) { // a short crossing to a thinly held shore on the enemy's main land, not too far from his capital
     if (!coast[i] || !isH(c, ctrl[i])) continue; const d = dist(i, base), foe = C[ctrl[i]], cap = foe.cap; if (d > range) continue; const s = Math.min(4, value[i]) * .4 - (i === cap ? 4.5 : 0) - (Math.abs(lat[i]) > 1.13 ? 4 : 0) - at[i].length * 1.4 - nbs[i].reduce((q, j) => q + at[j].length, 0) * .4 - d / 700 - (cap < 0 ? 0 : dist(i, cap) / 500) - (colony[i] ? 4 : 0) + (foe.bloc && cap >= 0 && on(foe.bloc, i) === on(foe.bloc, cap) ? 3 : 0); if (s > bs) { bs = s; best = i; }
   }

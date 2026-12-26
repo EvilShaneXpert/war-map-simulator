@@ -1,18 +1,31 @@
 // Armies: divisions, movement, battles, supply and pockets, and operations (arrows, lines, landings).
 import { N, WQ, cities, cityNow, cityOf, cl, coast, cx, cy, dist, dxw, latDeg, nbs, place, river, route, seaRoute, strait, terr } from './geo.ts';
-import { C, DT, G, MAX, TMOVE, adj, at, capOf, cellsBy, cellsHeld, colony, ctrl, emit, fort, works, frontOf, friend, hostile, isF, isH, nm, owner, pick, power, quality, rad, rnd, setCtrl, sideOf, value, warsOf, type Area, type Bloc, type Op, type Pocket, type Unit } from './state.ts';
+import { C, DT, G, MAX, TMOVE, adj, at, capOf, cellsBy, cellsHeld, colony, ctrl, emit, fights, fort, works, frontOf, friend, hostile, hurt, isF, isH, nm, owner, pick, power, quality, rad, rnd, setCtrl, sideOf, value, warsOf, type Area, type Bloc, type Op, type Pocket, type Unit } from './state.ts';
 import { needs } from './AICommander.ts';
 import { sides } from './camps.ts';
 import { liberate } from './politics.ts';
+import { split } from '../data/worldData.ts';
+import { close } from './aid.ts';
+import { cover, danger, moor } from './seawar.ts';
 
 // ================================================================ divisions
-export const INF = 0, ARM = 1, ART = 2, MEC = 3; const kind = (r: number, tech: number) => r < (.1 + tech / 100 * .2) * G.era.mech ? ARM : r < (.15 + tech / 100 * .45) * G.era.mech ? MEC : r > .86 ? ART : INF;
+export const INF = 0, ARM = 1, ART = 2, MEC = 3, ARMY = ['Infantry', 'Armoured', 'Artillery', 'Mechanised']; const kind = (r: number, tech: number) => r < (.1 + tech / 100 * .2) * G.era.mech ? ARM : r < (.15 + tech / 100 * .45) * G.era.mech ? MEC : r > .86 ? ART : INF;
+/** Divisions by kind that an army of a size is made of. */
+const corps = (n: number, tech: number) => { const a = (.1 + tech / 100 * .2) * G.era.mech, m = Math.max(0, (.15 + tech / 100 * .45) * G.era.mech - a); return split(n, [.86 - a - m, a, .14, m]); }, many = (men: number) => cl(Math.round((men / 1000) ** .66), men > 300 ? 3 : men > 0 ? 1 : 0, 150);
+/** The divisions of a country by kind: those in the field, or at peace those it would send there. */
+export function divisions(c: number) { const k = C[c]; if (!k.n0) return k.divs || corps(many(k.act), k.tech); const n = [0, 0, 0, 0]; for (const u of G.units) if (u.c === c && !u.dead) n[u.k]++; return n; }
 /** What sets them apart: attack on open and on rough ground, defence, speed on the way and in the attack, and how readily they are picked for an offensive. */
 const TRAITS = [{ open: 1, rough: 1, hold: 1, road: 1, march: 38, lead: 0 }, { open: 1.4, rough: 1.05, hold: 1, road: 1.35, march: 62, lead: 260 }, { open: 1.25, rough: 1.25, hold: .8, road: 1, march: 38, lead: 0 }, { open: 1.2, rough: 1.05, hold: 1, road: 1.35, march: 55, lead: 160 }];
-export function spawn(c: number, cell: number, men: number): Unit { const k = C[c], u: Unit = { id: ++G.uid, c, n: ++k.num, k: kind(rnd(), k.tech), men, max: Math.max(men, 1), org: .9, ent: .1, sup: 1, cell, path: [], to: -1, tgt: -1, prog: 0, op: 0, sea: 0 }; G.units.push(u); at[cell].push(u); k.nu++; return u; }
+/** Every division has all fields in this order: loops over thousands of objects are much faster if those are alike. */
+export const unit = (u: Omit<Unit, 'led' | 'home' | 'dead'> & Partial<Unit>): Unit => ({ id: u.id, c: u.c, n: u.n, k: u.k, men: u.men, max: u.max, org: u.org, ent: u.ent, sup: u.sup, cell: u.cell, path: u.path, to: u.to, tgt: u.tgt, prog: u.prog, op: u.op, sea: u.sea, led: u.led ?? false, home: u.home ?? 0, hold: u.hold, dead: u.dead ?? 0, from: u.from });
+export function spawn(c: number, cell: number, men: number, type = kind(rnd(), C[c].tech)): Unit { const k = C[c], u = unit({ id: ++G.uid, c, n: ++k.num, k: type, men, max: Math.max(men, 1), org: .9, ent: .1, sup: 1, cell, path: [], to: -1, tgt: -1, prog: 0, op: 0, sea: 0 }); G.units.push(u); at[cell].push(u); k.nu++; return u; }
 function drop(u: Unit) { const a = at[u.cell], i = a.indexOf(u); if (i >= 0) a.splice(i, 1); }
 export function kill(u: Unit) { if (u.dead) return; u.dead = 1; drop(u); C[u.c].nu--; }
 export const sweep = () => { if (G.units.some(u => u.dead)) G.units = G.units.filter(u => !u.dead); };
+/** A division leaves the field alive: troops lent by an ally go home. */
+const dismiss = (u: Unit) => { if (u.from !== undefined && !u.dead) C[u.from].pool += Math.round(u.men); kill(u); };
+/** Nobody fights under this flag any more. */
+export const disband = (c: number, only: (u: Unit) => boolean = () => true) => { for (const u of G.units) if (u.c === c && only(u)) dismiss(u); sweep(); };
 export function place2(u: Unit, cell: number) { drop(u); u.cell = cell; at[cell].push(u); u.ent = 0; }
 /** A country at peace has an army on paper. War turns it into divisions, most of them near the enemy. might: every country's strength, given for a war that was already on when the game began. */
 const borders = (c: number) => cellsHeld(c).filter(i => nbs[i].some(j => isH(c, ctrl[j])));
@@ -30,10 +43,10 @@ export function mobilize(c: number, might?: number[]) {
     let foe = 0, us = 0; for (const d of C) if (!d.out) { if (isH(c, d.i)) foe += might[d.i]; else if (isF(c, d.i)) us += might[d.i]; } const near = borders(c), away = near.filter(i => colony[i]); if (near.length === away.length && foe < might[c] && warsOf(c).some(w => w.t0 < -7)) { post = away; if (!post.length) for (let i = 0; i < N; i++) if (isF(c, ctrl[i]) && nbs[i].some(j => isH(c, ctrl[j]))) post.push(i); }
     const stay = k.act * (1 - (post.length ? cl(foe / us * 4, .1, 1) : cl(foe / might[c] * 1.2, .2, 1))); k.act -= stay; k.pool += stay;
   }
-  const more = might ? 0 : Math.min(k.pool, k.res * .25, k.act * 2 + 5e4), men = k.act + more, n = cl(Math.round((men / 1000) ** .66), men > 300 ? 3 : 1, 150), per = Math.max(10, men / n); k.pool -= more; k.n0 = n; k.per = per; k.num = 0;
-  if (!cellsBy[c]) return; const stand = stands(c, post); for (let j = 0; j < n; j++) spawn(c, stand(!j), per);
+  const more = might ? 0 : Math.min(k.pool, k.res * .25, k.act * 2 + 5e4), men = k.act + more, set = k.divs && k.divs.some(x => x) ? k.divs.slice() : null; if (set) set[INF] += Math.round(more / 11000); const n = set ? cl(set.reduce((a, b) => a + b, 0), 1, 240) : Math.max(1, many(men)), per = Math.max(10, men / n), kinds = (set ? split(n, set) : corps(n, k.tech)).flatMap((m, t) => Array<number>(m).fill(t)); k.pool -= more; k.n0 = n; k.per = per; k.num = 0;
+  if (!cellsBy[c]) return; const stand = stands(c, post); for (let j = 0; j < n; j++) spawn(c, stand(!j), per, kinds.splice(rnd() * kinds.length | 0, 1)[0]);
 }
-export function demobilize(c: number) { const k = C[c]; let men = 0; for (const u of G.units) if (u.c === c && !u.dead) { men += u.men; kill(u); } sweep(); if (men) k.act = Math.round(men); k.nu = k.n0 = 0; }
+export function demobilize(c: number) { const k = C[c]; let men = 0; for (const u of G.units) if (u.c === c && !u.dead && u.from === undefined) men += u.men; disband(c); if (men) k.act = Math.round(men); k.nu = k.n0 = 0; }
 const road = Float32Array.from(terr, t => TMOVE[t] ** -.5), passable = (c: number) => (i: number) => friend[c * MAX + ctrl[i]] ? (frontOf[i] ? 1.6 : 1) * road[i] : 0;
 export function goTo(u: Unit, cell: number) { if (u.cell === cell) { u.path = []; u.to = cell; return true; } if (u.to === cell && u.path.length) return true; const p = route(u.cell, cell, passable(u.c)); if (!p) { u.to = -1; return false; } if (p[0] !== u.path[0]) u.prog = 0; u.path = p; u.to = cell; u.tgt = -1; return true; }
 export function attack(u: Unit, cell: number) { if (u.tgt !== cell) { u.tgt = cell; u.prog = 0; } u.path = []; u.to = -1; u.ent *= .5; }
@@ -41,9 +54,9 @@ export function attack(u: Unit, cell: number) { if (u.tgt !== cell) { u.tgt = ce
 export function retreat(u: Unit) {
   let b = -1, bs = -1e9; const cap = C[u.c].cap; for (const j of nbs[u.cell]) if (isF(u.c, ctrl[j])) { const s = (frontOf[j] ? 0 : 3) - at[j].length * .3 - (cap < 0 ? 0 : dist(j, cap) / 900) + rnd() * .5; if (s > bs) { bs = s; b = j; } }
   u.tgt = -1; u.path = []; u.to = -1; u.prog = 0;
-  if (b < 0) { C[u.c].loss += u.men; kill(u); return false; } u.men *= .97; C[u.c].loss += u.men * .03; u.org = Math.max(.08, u.org); place2(u, b); return true;
+  if (b < 0) { hurt(u, u.men); kill(u); return false; } u.men *= .97; hurt(u, u.men * .03); u.org = Math.max(.08, u.org); place2(u, b); return true;
 }
-export const uPow = (u: Unit) => { const k = C[u.c]; return u.men / 11000 * k.q * k.am; };
+export const uPow = (u: Unit) => { return u.men / 11000 * C[u.from ?? u.c].q * C[u.c].am; };
 export const DUG = 29, LINES = 1.9; // how much stronger trenches, bunkers and minefields make a cell. The player's own arrows get through as if they were not there
 export const uAtk = (u: Unit, e: number) => { const p = u.cell * N + e; return uPow(u) * (.3 + .7 * u.org) * (.35 + .65 * u.sup) * TRAITS[u.k][terr[e] === 0 || terr[e] === 3 ? 'open' : 'rough'] * (u.op ? (u.led ? 3 * G.era.guard * (works[e] > DUG ? LINES : 1) : 1.3) * (1 + .8 * C[u.c].push) : 1) * (strait.has(p) ? .6 : river.has(p) ? .74 : 1); };
 /** What a division is worth in a fight right now. */
@@ -55,10 +68,10 @@ export const defence = (e: number) => { let d = 0, n = 0; const a = at[e]; for (
 /** A division of country c enters hostile cell i. led: on the player's own arrow. */
 export function capture(i: number, c: number, led?: boolean) {
   const was = ctrl[i], o = owner[i]; const back = C[o].out; let to = isF(c, o) && (!back || o !== c && liberate(o, c, i)) ? o : c;
-  if (to === c && o !== c && !led) { let most = 0; for (const j of nbs[i]) { const k = ctrl[j]; if (!isF(c, k) || C[k].out || cellsBy[k] > C[k].home * 1.6 + 25) continue; let n = k === c ? .5 : 0; for (const q of nbs[i]) if (ctrl[q] === k) n++; if (n > most) { most = n; to = k; } } } // the ally next door runs it, so occupation zones stay whole, up to what a country its size can hold
+  if (to === c && o !== c && !led) { let most = 0; for (const j of nbs[i]) { const k = ctrl[j]; if (!isF(c, k) || !isH(k, was) || C[k].out || cellsBy[k] > C[k].home * 1.6 + 25) continue; let n = k === c ? .5 : 0; for (const q of nbs[i]) if (ctrl[q] === k) n++; if (n > most) { most = n; to = k; } } } // the ally next door runs it, so occupation zones stay whole, up to what a country its size can hold
   setCtrl(i, to); works[i] = 0;
   for (const w of G.wars) if (sideOf(w, c) >= 0 && sideOf(w, was) >= 0) { w.cap = G.t; w.hot++; }
-  for (const u of at[i].slice()) if (isH(u.c, to)) retreat(u);
+  for (const u of at[i].slice()) if (!isF(u.c, to)) retreat(u);
   const seat = capOf[i], q = cityOf[i] >= 0 ? cities[cityOf[i]] : null, name = place(i), free = o === to; if (free && back) return; // the return of a whole country is news enough
   if (seat >= 0 && C[seat].alive && C[seat].rebel < 0) emit(free ? 'free' : 'capital', free ? `${name} is liberated by ${nm(c)}.` : `${name}, capital of ${nm(seat)}, falls to ${nm(to)}.`, { cell: i, who: [to, was], big: 2 });
   else if (q && q.pop >= 250) emit(free ? 'free' : 'city', free ? `${nm(to)} retakes ${cityNow[q.id]}.` : `${nm(to)} captures ${cityNow[q.id]}.`, { cell: i, who: [to, was], big: q.pop >= 900 ? 1 : 0 });
@@ -82,8 +95,8 @@ export function fight() {
     let A = 0; const dirs = new Set<number>(); att.sort((a, b) => uAtk(b, e) - uAtk(a, e)); att.forEach((u, i) => { A += uAtk(u, e) * (i < 5 ? 1 : .25); dirs.add(u.cell); }); A *= 1 + .12 * (dirs.size - 1);
     const luck = .8 + rnd() * .4, r = A * luck / Math.max(.02, defence(e)), hit = cl(r ** .8, .2, 4), back = cl(r ** -.8, .2, 4);
     let b = G.battles.get(e); if (!b) G.battles.set(e, b = { t0: G.t, t: G.t, a: att[0].c, d: def[0].c, cell: e, r, dir: 0 }); b.t = G.t; b.r = r; b.dir = att[0].cell;
-    for (const u of def.slice()) { const l = u.men * .006 * DT * hit; u.men -= l; C[u.c].loss += l; u.org -= .17 * DT * hit; if (u.path.length) { u.path = []; u.to = -1; } if (u.org < .1 || u.men < u.max * .12) retreat(u); }
-    for (const u of att) { const l = u.men * .007 * DT * back; u.men -= l; C[u.c].loss += l; u.org -= (u.led ? .11 : .2) * DT * back; u.prog = cl(u.prog - (u.led ? 0 : .02) + march(u, e) * cl((r - 1) / (u.led ? 2 : 4.5), 0, u.led ? .9 : .5), 0, 1); if (u.org < .22) { u.tgt = -1; u.prog = 0; } }
+    for (const u of def.slice()) { const l = u.men * .006 * DT * hit; u.men -= l; hurt(u, l); u.org -= .17 * DT * hit; if (u.path.length) { u.path = []; u.to = -1; } if (u.org < .1 || u.men < u.max * .12) retreat(u); }
+    for (const u of att) { const l = u.men * .007 * DT * back; u.men -= l; hurt(u, l); u.org -= (u.led ? .11 : .2) * DT * back; u.prog = cl(u.prog - (u.led ? 0 : .02) + march(u, e) * cl((r - 1) / (u.led ? 2 : 4.5), 0, u.led ? .9 : .5), 0, 1); if (u.org < .22) { u.tgt = -1; u.prog = 0; } }
     const first = att.find(u => u.prog >= 1); if (first) { for (const u of def.slice()) retreat(u); if (isH(first.c, ctrl[e])) capture(e, first.c, first.led); first.tgt = -1; first.prog = 0; if (!first.dead && isF(first.c, ctrl[e])) place2(first, e); } // overrun
   }
   for (const [e, b] of G.battles) if (G.t - b.t > .9) G.battles.delete(e);
@@ -122,7 +135,7 @@ export function picture() {
   G.front = []; frontOf.fill(0); for (const i of order.subarray(0, patches.reduce((n, p) => n + p.n, 0))) { const c = ctrl[i]; let h = 0; for (const j of nbs[i]) if (isH(c, ctrl[j])) h++; if (h) { G.front.push(i); frontOf[i] = Math.min(255, h); const b = C[c].bloc!; b.list[on(b, i)].front++; } }
   for (const w of G.wars) if (w.dug) for (const f of G.front) if (works[f] <= DUG && sideOf(w, ctrl[f]) >= 0) works[f]++; // ground held for a month is fortified again
   // air cover and morale
-  for (const c of C) { if (!c.nw) continue; let a = 0, b = 0; for (let d = 0; d < MAX; d++) { const p = C[d].air * (C[d].tech / 100) ** 1.5; if (isF(c.i, d)) a += p; else if (isH(c.i, d)) b += p; } c.am = a + b ? .92 + .16 * a / (a + b) : 1; c.q = quality(c) * c.mor; }
+  for (const c of C) { if (c.alive) c.q = quality(c) * c.mor; if (!c.nw) continue; let a = 0, b = 0; for (let d = 0; d < MAX; d++) { const p = C[d].air * C[d].ready * (C[d].tech / 100) ** 1.5; if (isF(c.i, d)) a += p; else if (isH(c.i, d)) b += p; } c.am = a + b ? .92 + .16 * a / (a + b) : 1; }
 }
 /** How far a war has settled down, 0 to 1: the wars of the trenches began with weeks of open movement. */
 const settled = (c: number) => G.year < 1930 ? cl((G.t - Math.min(G.t, ...warsOf(c).map(w => w.t0))) / 60, .05, 1) : 1;
@@ -173,7 +186,8 @@ export function line(c: number, cells: number[], user = true): Op | null {
   if (!own.length && !prio.size) return null; for (const o of G.ops.filter(o => o.kind === 'line' && o.c === c && o.cells.some(i => cells.includes(i)))) endOp(o);
   const op: Op = { ...blank, id: ++G.oid, kind: 'line', c, cells: own, all: cells, prio, t0: G.t, last: G.t, user, name: 'Defence line' }; if (own.length) freeUnits(c, own[own.length >> 1], Math.min(own.length * 2, Math.ceil(C[c].nu * .45)), user).forEach((u, i) => { u.op = op.id; u.hold = own[i % own.length]; }); G.ops.push(op); return op;
 }
-export const seaCap = (c: number) => cl(Math.round(C[c].sea / 11), C[c].sea > 0 ? 2 : 0, 42), atSea = (c: number) => G.units.reduce((s, u) => s + (u.sea && u.c === c ? 1 : 0), 0);
+/** Divisions a country can have at sea at once. Friends with a navy lend ships to those who have none. */
+export const seaCap = (c: number) => cl(Math.round(C[c].sea / 11), C[c].sea > 0 ? 2 : (C[c].bloc?.own ?? 0) > 40 ? 3 : 0, 42), atSea = (c: number) => G.units.reduce((s, u) => s + (u.sea && u.c === c ? 1 : 0), 0);
 /** Gather at a port, sail, land. o.base: a cell on the landmass the troops come from. */
 export function naval(c: number, target: number, o: { n?: number; name?: string; user?: boolean; base?: number } = {}): Op | null {
   look(); if (!coast[target]) { const t = nbs[target].find(j => coast[j] && ctrl[j] === ctrl[target]); if (t === undefined) return null; target = t; }
@@ -203,28 +217,32 @@ export function runOps() {
       if (here >= us.length * .7 && here || G.t - op.t0 > 9) { if (!here) { endOp(op); continue; } for (const u of us) if (u.cell === op.port) { u.sea = op.id; u.path = []; u.to = -1; drop(u); } else u.op = 0; op.stage = 'sail'; op.last = G.t; const foe = !isF(c, ctrl[op.target]); if (foe && op.quiet) { endOp(op); continue; } if (foe) emit('fleet', `${nm(c)} launches a naval invasion towards ${place(op.target)}.`, { cell: op.target, who: [c, ctrl[op.target]], big: loud(c) }); }
     } else if (op.stage === 'land') {
       if (op.quiet) { const safe = [op.target, op.port, C[c].cap].find(i => i >= 0 && isF(c, ctrl[i])); if (safe === undefined) endOp(op); else { op.target = safe; ashore(op); } continue; }
-      const foe = isH(c, ctrl[op.target]); if (foe && us.some(u => u.org > .3)) { for (const u of us) if (u.sea && isH(c, ctrl[op.target])) landing(op, u); if (isF(c, ctrl[op.target])) ashore(op); } else if (foe) { for (const u of us) { C[c].loss += u.men; kill(u); } emit('repelled', `The ${adj(c)} landing at ${place(op.target)} is thrown back.`, { cell: op.target, who: [ctrl[op.target], c], big: 1 }); endOp(op); } else ashore(op);
+      const foe = isH(c, ctrl[op.target]); if (foe && us.some(u => u.org > .3)) { for (const u of us) if (u.sea && isH(c, ctrl[op.target])) landing(op, u); if (isF(c, ctrl[op.target])) ashore(op); } else if (foe) { for (const u of us) { hurt(u, u.men); kill(u); } emit('repelled', `The ${adj(c)} landing at ${place(op.target)} is thrown back.`, { cell: op.target, who: [ctrl[op.target], c], big: 1 }); endOp(op); } else ashore(op);
     }
   }
   clearOps(); sweep();
 }
 function ashore(op: Op) { const t = op.target; for (const u of G.units) if (u.op === op.id) { u.sea = 0; u.cell = t; at[t].push(u); u.op = 0; u.org = Math.max(u.org, .55); } op.dead = true; if (!op.quiet) emit('landing', `${adj(op.c)} troops are ashore at ${place(t)}.`, { cell: t, who: [op.c], big: loud(op.c) }); }
 const loud = (c: number) => { const n = G.t - C[c].said > 15 ? 1 : 0; if (n) C[c].said = G.t; return n; }; // only a country's first landing in a while makes headlines
-function landing(op: Op, u: Unit) { const e = op.target, def = at[e]; if (!def.length) { capture(e, u.c); return; } let A = 0; for (const x of G.units) if (x.op === op.id && x.sea) A += uAtk(x, e) * .72; const r = A / Math.max(.05, defence(e)); u.org -= .16 * cl(1 / r, .3, 3); u.men *= .985; for (const d of def.slice()) { d.org -= .1 * cl(r, .3, 3); d.men *= .992; if (d.org < .1) retreat(d); } }
+function landing(op: Op, u: Unit) { const e = op.target, def = at[e]; if (!def.length) { capture(e, u.c); return; } let A = 0; for (const x of G.units) if (x.op === op.id && x.sea) A += uAtk(x, e) * cover(op.c, e); const r = A / Math.max(.05, defence(e)); u.org -= .16 * cl(1 / r, .3, 3); u.men *= .985; for (const d of def.slice()) { d.org -= .1 * cl(r, .3, 3); d.men *= .992; if (d.org < .1) retreat(d); } }
 export function sail() {
   for (const op of G.ops) if (op.kind === 'naval' && op.stage === 'sail') {
-    op.prog += 760 * DT / op.km; if (op.prog >= 1) { op.prog = 1; op.stage = 'land'; continue; } const b = C[op.c].bloc; if (!b) continue; const risk = cl((b.foe - b.own * .6) / (b.foe + b.own + 1), 0, .5) * .22 * DT;
-    for (const u of G.units) if (u.op === op.id && rnd() < risk) { C[u.c].loss += u.men; u.dead = 1; C[u.c].nu--; }
+    op.prog += 760 * DT / op.km; if (op.prog >= 1) { op.prog = 1; op.stage = 'land'; continue; } const b = C[op.c].bloc; if (!b) continue; const risk = cl((b.foe - b.own * .6) / (b.foe + b.own + 1), .02, .5) * .22 * DT * danger(op);
+    for (const u of G.units) if (u.op === op.id && rnd() < risk) { hurt(u, u.men); u.dead = 1; C[u.c].nu--; }
   }
 }
 /** Who stands with whom, from the list of wars. Armies appear when a war starts and go home when it ends. */
 export function refresh() {
   const was = hostile.slice(); hostile.fill(0); friend.fill(0); for (let i = 0; i < MAX; i++) { friend[i * MAX + i] = 1; C[i].nw = 0; }
   for (const w of G.wars) { for (const a of w.a) { C[a].nw++; if (w.over === undefined) for (const b of w.b) hostile[a * MAX + b] = hostile[b * MAX + a] = 1; /* silence until the treaty is signed */ for (const b of w.a) friend[a * MAX + b] = 1; } for (const b of w.b) { C[b].nw++; for (const a of w.b) friend[a * MAX + b] = 1; } }
-  for (let i = 0; i < MAX * MAX; i++) if (hostile[i]) friend[i] = 0; for (const c of C) { if (!c.nw) { if (c.n0) demobilize(c.i); } else if (!c.n0) mobilize(c.i); else if (cellsBy[c.i] && C.some(f => isH(c.i, f.i) && !was[c.i * MAX + f.i]) && warsOf(c.i).every(w => w.t0 === G.t)) { const stand = stands(c.i); G.units.filter(u => u.c === c.i && !u.op && !u.sea).forEach((u, j) => place2(u, stand(!j))); } } // several wars that begin at the same moment share the army
+  for (let i = 0; i < MAX * MAX; i++) if (hostile[i]) friend[i] = 0;
+  // allies with a common enemy fight side by side, even if each has declared a war of its own, unless the friend of one is the enemy of the other
+  const L = C.filter(c => c.nw).map(c => c.i); for (const a of L) for (const b of L) if (a < b && !isF(a, b) && !isH(a, b) && L.some(x => isH(a, x) && isH(b, x)) && close(a, b) && !L.some(x => isF(a, x) && isH(b, x) || isH(a, x) && isF(b, x))) friend[a * MAX + b] = friend[b * MAX + a] = 1;
+  for (const u of G.units) if (u.from !== undefined && (!fights(u.from) || isH(u.from, u.c))) dismiss(u);
+  for (const c of C) { if (!c.nw) { if (c.n0) demobilize(c.i); } else if (!c.n0) mobilize(c.i); else if (cellsBy[c.i] && C.some(f => isH(c.i, f.i) && !was[c.i * MAX + f.i]) && warsOf(c.i).every(w => w.t0 === G.t)) { const stand = stands(c.i); G.units.filter(u => u.c === c.i && !u.op && !u.sea).forEach((u, j) => place2(u, stand(!j))); } } // several wars that begin at the same moment share the army
   for (const u of G.units) if (!u.sea && !isF(u.c, ctrl[u.cell])) { const cap = C[u.c].cap, h = cap >= 0 && ctrl[cap] === u.c ? cap : ctrl.indexOf(u.c); if (h < 0) { kill(u); continue; } place2(u, h); u.path = []; u.to = u.tgt = -1; } sweep(); // treaties changed: go home
   G.pockets = G.pockets.filter(p => !C[p.c].out && hostile.subarray(p.c * MAX, p.c * MAX + MAX).includes(1)); for (const [e, b] of G.battles) if (!isH(b.a, b.d)) G.battles.delete(e); // nothing of a finished war stays on the map
-  G.stale = G.wars.length > 0; if (!G.stale && (G.front.length || G.ops.length || G.pockets.length)) { G.front = []; frontOf.fill(0); G.ops = []; G.pockets = []; G.battles.clear(); } sides(); G.dirty = true;
+  G.stale = G.wars.length > 0; if (!G.stale && (G.front.length || G.ops.length || G.pockets.length)) { G.front = []; frontOf.fill(0); G.ops = []; G.pockets = []; G.battles.clear(); } sides(); moor(); G.dirty = true;
 }
 /** A treaty or a new war redraws the fronts. Several can come at once, so the map is looked at again only when somebody needs it. */
 export function look() { if (G.stale) { G.stale = false; picture(); needs(); } }

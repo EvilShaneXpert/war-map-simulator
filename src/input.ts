@@ -6,10 +6,12 @@ import * as camera from './engine/camera.ts';
 import * as map from './engine/MapRenderer.ts';
 import { flagUrl } from './engine/flags.ts';
 import { edge } from './engine/camps.ts';
+import { doing, fleetOf, ships } from './engine/seawar.ts';
+import { fleetAt } from './engine/warships.ts';
 import { mean } from './engine/politics.ts';
 import { WIDE, bump, click, endCard, hold, openTravel, paint, pickStates, promise, set, setClean, setMode, setSpeed, setTool, stateOf, strike, toggle, ui, undo, type Tool } from './store.ts';
 
-export const KEYS: Partial<Record<Tool, string>> = { select: 'V', attack: 'A', line: 'D', war: 'W', ally: 'L', give: 'X', riot: 'R', found: 'C', nuke: 'N' };
+export const KEYS: Partial<Record<Tool, string>> = { select: 'V', attack: 'A', line: 'D', raid: 'B', sail: 'F', war: 'W', ally: 'L', give: 'X', riot: 'R', found: 'C', nuke: 'N' };
 const DRAWS = new Set<Tool>(['attack', 'line', 'give', 'found']);
 
 export function listen(tip: HTMLElement, ring: HTMLElement) {
@@ -19,8 +21,9 @@ export function listen(tip: HTMLElement, ring: HTMLElement) {
   const circle = (e: PointerEvent | null) => { ring.hidden = !e || ui.clean || ui.tool !== 'give' || ui.brush.size !== 'wide'; if (e) ring.style.transform = `translate(${e.clientX - WIDE}px,${e.clientY - WIDE}px)`; };
   const hover = (p: [number, number], e: PointerEvent | null) => { // what lies under the mouse
     circle(e);
-    const i = !e || ui.clean ? -1 : map.pick(...p); map.hover(ui.tool === 'attack' || ui.tool === 'line' ? -1 : i); if (i < 0 || !e) { tip.hidden = true; return; } const c = ctrl[i], o = owner[i], where = provName(i), u = mean(stateOf(i));
-    tip.hidden = false; (tip.children[0] as HTMLImageElement).src = flagUrl(C[c].flag); tip.children[1].textContent = where === C[c].name ? where : `${where}, ${C[c].name}`; if (ui.table) tip.children[1].textContent = where; tip.children[2].textContent = ui.table ? !stake(ui.table, i) ? 'not part of this war' : ui.table.to[i] >= 0 ? `goes to ${nm(ui.table.to[i])}` : o !== c ? `from ${nm(o)}, held by ${nm(c)}` : `belongs to ${nm(o)}` : [o !== c ? `taken from ${nm(o)}` : '', u > 45 || map.opt.mode === 'unrest' ? `unrest ${Math.round(u)}%` : ''].filter(Boolean).join(', '); tip.style.transform = `translate(${cl(e.clientX + 16, 8, innerWidth - tip.offsetWidth - 8)}px,${cl(e.clientY + 18, 8, innerHeight - tip.offsetHeight - 8)}px)`;
+    const f = e && !ui.clean && (ui.tool === 'select' || ui.tool === 'sail') ? fleetOf(fleetAt(...p)) : undefined, i = !e || ui.clean || f ? -1 : map.pick(...p); map.hover(ui.tool === 'attack' || ui.tool === 'line' ? -1 : i); if (i < 0 && !f || !e) { tip.hidden = true; return; }
+    const show = (flag: string, name: string, more: string) => { tip.hidden = false; (tip.children[0] as HTMLImageElement).src = flagUrl(flag); tip.children[1].textContent = name; tip.children[2].textContent = more; tip.style.transform = `translate(${cl(e.clientX + 16, 8, innerWidth - tip.offsetWidth - 8)}px,${cl(e.clientY + 18, 8, innerHeight - tip.offsetHeight - 8)}px)`; }; if (f) return show(C[f.c].flag, `${f.name}, ${ships(f)} ship${ships(f) > 1 ? 's' : ''}`, doing(f));
+    const c = ctrl[i], o = owner[i], where = provName(i), u = mean(stateOf(i)); show(C[c].flag, where === C[c].name || ui.table ? where : `${where}, ${C[c].name}`, ui.table ? !stake(ui.table, i) ? 'not part of this war' : ui.table.to[i] >= 0 ? `goes to ${nm(ui.table.to[i])}` : o !== c ? `from ${nm(o)}, held by ${nm(c)}` : `belongs to ${nm(o)}` : [o !== c ? `taken from ${nm(o)}` : '', u > 45 || map.opt.mode === 'unrest' ? `unrest ${Math.round(u)}%` : ''].filter(Boolean).join(', '));
   };
   const wake = () => { if (!ui.clean) return; document.body.classList.remove('idle'); clearTimeout(idle); idle = window.setTimeout(() => ui.clean && document.body.classList.add('idle'), 1600); };
 
@@ -37,7 +40,7 @@ export function listen(tip: HTMLElement, ring: HTMLElement) {
   el.onpointerup = el.onpointercancel = e => {
     if (!fingers.delete(e.pointerId)) return; el.classList.remove('held'); if (act === 'pinch') { if (!fingers.size) act = ''; return; } const p = spot(e), was = act; act = ''; if (e.type === 'pointercancel') return drop();
     if (e.pointerType !== 'mouse') circle(null); if (was === 'draw' && ui.tool === 'give' && ui.from < 0 && moved < 7) return click(map.pick(...p));
-    if (was === 'pan') { if (moved < 7) { if (!ui.travel && !ui.table) click(map.pick(...p)); } else if (performance.now() - swipe.t < 60) camera.release(swipe.x, swipe.y); } else if (map.sketch.pts.length) { const pts = map.sketch.pts.concat([camera.toMap(...p)]); drop(); (ui.tool === 'attack' ? strike : hold)(pts); } else bump();
+    if (was === 'pan') { if (moved < 7) { if (!ui.travel && !ui.table) click(map.pick(...p), p); } else if (performance.now() - swipe.t < 60) camera.release(swipe.x, swipe.y); } else if (map.sketch.pts.length) { const pts = map.sketch.pts.concat([camera.toMap(...p)]); drop(); (ui.tool === 'attack' ? strike : hold)(pts); } else bump();
   };
   el.onpointerleave = () => hover([0, 0], null); el.oncontextmenu = e => e.preventDefault(); el.ondblclick = e => { if (ui.tool === 'select') camera.zoomAt(...spot(e), 2); };
   el.addEventListener('wheel', e => { e.preventDefault(); camera.zoomAt(...spot(e), Math.exp(-cl(e.deltaY * (e.deltaMode ? 30 : 1), -260, 260) * (e.ctrlKey ? .01 : .0021))); }, { passive: false });
@@ -47,7 +50,7 @@ export function listen(tip: HTMLElement, ring: HTMLElement) {
     const at = e.target as HTMLElement, k = e.key.toLowerCase(), typing = /^(INPUT|SELECT|TEXTAREA)$/.test(at.tagName) && (at as HTMLInputElement).type !== 'checkbox';
     if (k === 'escape') { if (ui.card) endCard(); else if (ui.dialog) set({ dialog: null }); else if (ui.menu) set({ menu: false }); else if (ui.table) return; else if (ui.clean) setClean(false); else if (typing) at.blur(); else if (ui.tool !== 'select') setTool('select'); else if (!ui.travel) set({ open: !ui.open }); return; }
     if (typing || ui.dialog || !ui.loaded) return; if (ui.table && k !== 'z') return; if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); if (!ui.travel) undo(); return; } if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (at === el) { const d = ({ arrowleft: [90, 0], arrowright: [-90, 0], arrowup: [0, 90], arrowdown: [0, -90] } as Record<string, [number, number]>)[k]; if (d) { e.preventDefault(); return camera.pan(...d); } if (k === '+' || k === '=' || k === '-') return camera.zoomAt(camera.view.w / 2, camera.view.h / 2, k === '-' ? 1 / 1.35 : 1.35); if (k === 'enter' && !ui.travel) return click(map.pick(camera.view.w / 2, camera.view.h / 2)); }
+    if (at === el) { const d = ({ arrowleft: [90, 0], arrowright: [-90, 0], arrowup: [0, 90], arrowdown: [0, -90] } as Record<string, [number, number]>)[k]; if (d) { e.preventDefault(); return camera.pan(...d); } if (k === '+' || k === '=' || k === '-') return camera.zoomAt(camera.view.w / 2, camera.view.h / 2, k === '-' ? 1 / 1.35 : 1.35); if (k === 'enter' && !ui.travel) { const m: [number, number] = [camera.view.w / 2, camera.view.h / 2]; return click(map.pick(...m), m); } }
     if (ui.travel) return; if (ui.card) { e.preventDefault(); return endCard(); } if (k === ' ') { if (at.tagName !== 'BUTTON' && at.tagName !== 'INPUT') { e.preventDefault(); toggle(); } return; }
     if ('1250'.includes(k)) return setSpeed(+k || 10); if (k === 'h') return setClean(!ui.clean); if (ui.clean) return; if (k === 't') return openTravel(); if (k === 'm') { const L: map.Mode[] = ['war', 'political', 'unrest', 'terrain']; return setMode(L[(L.indexOf(map.opt.mode) + 1) % 4]); }
     for (const [t, key] of Object.entries(KEYS)) if (key.toLowerCase() === k) { if (t === 'war' && ui.country >= 0) setTool('war', ui.country); else setTool(t as Tool); }

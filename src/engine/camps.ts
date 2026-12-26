@@ -1,6 +1,6 @@
 // Which colour each side wears while it is at war: the attacker red, its first enemy blue, every further enemy a colour of its own.
 import { N, nbs } from './geo.ts';
-import { C, G, allied, ctrl } from './state.ts';
+import { C, G, ctrl, isF } from './state.ts';
 import type { RGB } from './sprites.ts';
 
 /** Home land is dark, land taken from others brighter, and fresh ground flashes. The last colour is for lines, frames and counters. */
@@ -23,7 +23,7 @@ export function sides() {
   const wars = G.wars.slice().sort((a, b) => a.id - b.id), of = new Map<number, Camp>(), join = (a: Camp, b: Camp) => { if (a === b || b.mem.some(x => a.mem.some(y => foes.get(x)!.has(y)))) return; for (const x of b.mem) { a.mem.push(x); of.set(x, a); } camps = camps.filter(k => k !== b); };
   camps = []; foes.clear(); for (const w of wars) for (const [L, O] of [[w.a, w.b], [w.b, w.a]]) for (const c of L) { const s = foes.get(c) || new Set(); foes.set(c, s); for (const o of O) s.add(o); }
   for (const w of wars) for (const [s, L] of [w.a, w.b].entries()) { const lead = w.lead[s]; for (const c of [lead, ...L]) if (!of.has(c) && foes.has(c)) { const k = { hue: -1, lead: c, mem: [c], group: 0 }; camps.push(k); of.set(c, k); } for (const c of L) if (of.has(lead)) join(of.get(lead)!, of.get(c)!); }
-  for (const [c, F] of foes) for (const f of F) for (const x of foes.get(f)!) if (of.get(x) !== of.get(c) && allied(c, x)) join(of.get(c)!, of.get(x)!); // allies with a common enemy are one side, even in separate wars
+  for (const [c, F] of foes) for (const f of F) for (const x of foes.get(f)!) if (of.get(x) !== of.get(c) && isF(c, x)) join(of.get(c)!, of.get(x)!); // allies with a common enemy are one side, even in separate wars
   camps.forEach((k, i) => k.group = i); for (const [c, F] of foes) for (const f of F) { const a = of.get(c)!.group, b = of.get(f)!.group; if (a !== b) for (const k of camps) if (k.group === Math.max(a, b)) k.group = Math.min(a, b); }
   const used = (k: Camp, L: Iterable<Camp>) => { const s = new Set<number>(); for (const o of L) if (o !== k && o.hue >= 0) s.add(o.hue); return s; }, kin = (k: Camp) => camps.filter(o => o.group === k.group), fresh: Camp[] = [];
   for (const k of camps) { const h = k.mem.map(c => C[c].hue).find(h => h >= 0 && !used(k, kin(k)).has(h)); if (h === undefined) fresh.push(k); else k.hue = h; }

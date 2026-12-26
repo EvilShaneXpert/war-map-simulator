@@ -9,7 +9,7 @@ import { calm, cam as eye, ease, lerp, scale, view } from './camera.ts';
 import { FINE, FULL, LAND, LITE, TN, cellA, cellArcs, cellAt, coastArcs, fineRivers, innerArcs, landArcs, refine, riverLines, segments, stateArcs, type Segments, type Tiles } from './shapes.ts';
 import { Arrows, Sprites, fly as flyFlags, prepare, rgb, warmUp, type Drawable, type RGB } from './sprites.ts';
 import { busy as labelsBusy, counters, drawCities, drawNames, layout, refit, rename } from './labels.ts';
-import { beat, drawEffects, drawWar, lively, measure } from './overlay.ts';
+import { beat, drawEffects, drawWar, forget, lively, measure } from './overlay.ts';
 import * as line from './frontline.ts';
 import { outcome, stake, type Draft } from './TreatySystem.ts';
 import * as blast from './VFXEngine.ts';
@@ -206,7 +206,7 @@ export function hover(cell: number) { const p = cell < 0 ? -1 : cellProv[cell] *
 export function mark(cells: Iterable<number>) { picked = new Set(cells); colourDirty = borderDirty = true; dirty = true; }
 export const pick = (sx: number, sy: number) => cellAt(...cam.toMap(sx, sy));
 /** A new world: forget how the old one was named and held. Its colours glide over. */
-export function reset() { blast.clear(); stale = null; was.fill(-1); namesDue = 1; warTick = -1; redraw(); }
+export function reset() { blast.clear(); forget(); stale = null; was.fill(-1); namesDue = 1; warTick = -1; redraw(); }
 /** Milliseconds spent on the last frames, averaged. */
 export let cost = 0; const EPOCH = performance.now() / 1000;
 export function frame(t: number) {

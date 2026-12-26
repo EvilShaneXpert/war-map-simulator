@@ -2,6 +2,7 @@
 import { Buffer, BufferImageSource, BufferUsage, CanvasSource, Geometry, GlProgram, Shader, State, UniformGroup } from 'pixi.js';
 import { MAX } from './state.ts';
 import { onPicture, paint } from './flags.ts';
+import { CRAFT, type Craft } from './craft.ts';
 
 export type RGB = [number, number, number];
 const seenHex = new Map<string, RGB>();
@@ -16,10 +17,10 @@ const glyphs = new BufferImageSource({ resource: sdf, width: AT, height: AT, for
 interface Glyph { u: number; v: number; w: number; h: number; ox: number; oy: number; adv: number; r: number; em: number }
 /** Two sets of letters: large ones for names written across the map, and ones with a wide rim for labels. */
 const SETS = { map: { em: 96, r: 8, font: '700 96px "Archivo","Arial",sans-serif' }, label: { em: 44, r: 14, font: '700 44px "Archivo","Arial",sans-serif' }, bold: { em: 44, r: 14, font: '900 44px "Archivo","Arial",sans-serif' } }; export type Face = keyof typeof SETS;
-const book = new Map<string, Glyph>(), page = document.createElement('canvas'); page.width = page.height = 176; const pen = page.getContext('2d', { willReadFrequently: true })!;
+const book = new Map<string, Glyph>(), page = document.createElement('canvas'); page.width = page.height = 192; const pen = page.getContext('2d', { willReadFrequently: true })!;
 let penX = 1, penY = 1, row = 0, fresh = false;
 
-const FAR = 1e20, col = new Float64Array(176), gv = new Int32Array(177), gz = new Float64Array(178);
+const FAR = 1e20, col = new Float64Array(192), gv = new Int32Array(193), gz = new Float64Array(194);
 function pass(d: Float64Array, at: number, step: number, n: number) { // squared distances along one line (Felzenszwalb and Huttenlocher)
   gv[0] = 0; gz[0] = -FAR; gz[1] = FAR; for (let q = 0; q < n; q++) col[q] = d[at + q * step];
   for (let q = 1, k = 0; q < n; q++) { let s; do { const r = gv[k]; s = (col[q] - col[r] + q * q - r * r) / (q - r) / 2; } while (s <= gz[k] && --k > -1); k++; gv[k] = q; gz[k] = s; gz[k + 1] = FAR; }
@@ -35,7 +36,7 @@ function store(key: string, w: number, h: number, r: number, rest: Omit<Glyph, '
 }
 function glyph(ch: string, face: Face) {
   const key = face + ch, old = book.get(key); if (old) return old; const { em, r, font } = SETS[face]; pen.font = font; pen.textBaseline = 'alphabetic'; pen.textAlign = 'left'; const m = pen.measureText(ch), l = Math.ceil(m.actualBoundingBoxLeft), up = Math.ceil(m.actualBoundingBoxAscent), w = Math.max(1, Math.ceil(m.actualBoundingBoxRight) + l), h = Math.max(1, Math.ceil(m.actualBoundingBoxDescent) + up);
-  pen.clearRect(0, 0, 176, 176); pen.fillStyle = '#000'; pen.fillText(ch, l + r, up + r); return store(key, Math.min(176, w + 2 * r), Math.min(176, h + 2 * r), r, { ox: -l - r, oy: -up - r, adv: m.width, em });
+  pen.clearRect(0, 0, 192, 192); pen.fillStyle = '#000'; pen.fillText(ch, l + r, up + r); return store(key, Math.min(192, w + 2 * r), Math.min(192, h + 2 * r), r, { ox: -l - r, oy: -up - r, adv: m.width, em });
 }
 /** Symbols are drawn in a box from -50 to 50. */
 const poly = (...P: number[]) => { pen.beginPath(); for (let i = 0; i < P.length; i += 2) i ? pen.lineTo(P[i], P[i + 1]) : pen.moveTo(P[i], P[i + 1]); pen.closePath(); pen.fill(); }, line = (w: number, ...P: number[]) => { pen.lineWidth = w; pen.lineCap = pen.lineJoin = 'round'; pen.beginPath(); for (let i = 0; i < P.length; i += 2) i ? pen.lineTo(P[i], P[i + 1]) : pen.moveTo(P[i], P[i + 1]); pen.stroke(); }, dot = (x: number, y: number, r: number) => { pen.beginPath(); pen.arc(x, y, r, 0, 7); pen.fill(); };
@@ -60,12 +61,13 @@ const ICONS = {
   artillery: () => { frame(); dot(0, 0, 12); },
   mechanised: () => { cross(); oval(30, 17); }
 }; export type Icon = keyof typeof ICONS;
-function symbol(name: Icon) { const key = '@' + name, old = book.get(key); if (old) return old; const r = 14, s = .8, w = 80 + 2 * r; pen.clearRect(0, 0, 176, 176); pen.save(); pen.translate(w / 2, w / 2); pen.scale(s, s); pen.fillStyle = pen.strokeStyle = '#000'; ICONS[name](); pen.restore(); return store(key, w, w, r, { ox: 0, oy: 0, adv: 0, em: 80 }); }
+function cast(key: string, em: number, r: number, draw: () => void) { const old = book.get(key); if (old) return old; const w = em + 2 * r; pen.clearRect(0, 0, 192, 192); pen.save(); pen.translate(w / 2, w / 2); pen.scale(em / 100, em / 100); pen.fillStyle = pen.strokeStyle = '#000'; draw(); pen.restore(); return store(key, w, w, r, { ox: 0, oy: 0, adv: 0, em }); }
+const symbol = (name: Icon) => cast('@' + name, 80, 14, ICONS[name]), /** Aircraft and ships are kept finer than symbols: one sheet for the body, one for what lies on top. */ model = (name: Craft, top: boolean) => cast((top ? '^' : '#') + name, 140, 22, () => { for (const p of CRAFT[name][top ? 'parts' : 'body']) poly(...p); });
 /** Width of a line of text at size 1. */
 export const wide = (text: string, face: Face = 'label') => { let w = 0; for (const ch of text) { const g = glyph(ch, face); w += g.adv / g.em; } return w; };
 export const letter = (ch: string, face: Face) => { const g = glyph(ch, face); return g.adv / g.em; };
 /** Draw the usual letters ahead of time, or again once the web font has arrived. */
-export function warmUp() { book.clear(); penX = penY = 1; row = 0; sdf.fill(0); for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ -') glyph(ch, 'map'); for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,\'-') glyph(ch, 'label'); for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ,') glyph(ch, 'bold'); for (const k in ICONS) symbol(k as Icon); }
+export function warmUp() { book.clear(); penX = penY = 1; row = 0; sdf.fill(0); for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ -') glyph(ch, 'map'); for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,\'-') glyph(ch, 'label'); for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ,') glyph(ch, 'bold'); for (const k in ICONS) symbol(k as Icon); for (const k in CRAFT) for (const top of [false, true]) model(k as Craft, top); }
 
 // ================================================================ flags of all countries on one sheet
 const FC = 16, FW = 64, FH = 48, flagPage = document.createElement('canvas'); flagPage.width = FC * FW; flagPage.height = Math.ceil(MAX / FC) * FH; const flagPen = flagPage.getContext('2d')!, flown: string[] = [];
@@ -104,7 +106,7 @@ export class Sprites {
     if (this.n === this.cap) { this.cap *= 2; const f = new Float32Array(this.cap * 14); f.set(this.f); this.f = f; this.u = new Uint32Array(f.buffer); this.h = new Uint16Array(f.buffer); }
     const o = this.n++ * 14, { f, u, h } = this; f[o] = x; f[o + 1] = y; f[o + 2] = hw; f[o + 3] = hh; f[o + 4] = co; f[o + 5] = si; h[2 * o + 12] = u0; h[2 * o + 13] = v0; h[2 * o + 14] = u1; h[2 * o + 15] = v1; u[o + 8] = fill; u[o + 9] = line; f[o + 10] = kind; f[o + 11] = a; f[o + 12] = b; f[o + 13] = c;
   }
-  private stamp(g: Glyph, x: number, y: number, k: number, co: number, si: number, fill: number, line: number, rim: number, soft: number) { const T = 65535 / AT; this.put(x, y, g.w * k / 2, g.h * k / 2, co, si, g.u * T, g.v * T, (g.u + g.w) * T, (g.v + g.h) * T, fill, line, 0, 2 * g.r * k, Math.min(rim, g.r * k * .92), soft); }
+  private stamp(g: Glyph, x: number, y: number, k: number, co: number, si: number, fill: number, line: number, rim: number, soft: number, flat = 1) { const T = 65535 / AT; this.put(x, y, g.w * k / 2, g.h * k / 2 * flat, co, si, g.u * T, g.v * T, (g.u + g.w) * T, (g.v + g.h) * T, fill, line, 0, 2 * g.r * k, Math.min(rim, g.r * k * .92), soft); }
   /** One letter; x, y is the middle of its baseline. */
   char(ch: string, face: Face, x: number, y: number, em: number, co: number, si: number, fill: number, line = CLEAR, rim = 0, soft = 0) { if (ch === ' ') return; const g = glyph(ch, face), k = em / g.em, dx = (g.ox + g.w / 2 - g.adv / 2) * k, dy = (g.oy + g.h / 2) * k; this.stamp(g, x + dx * co - dy * si, y + dx * si + dy * co, k, co, si, fill, line, rim, soft); }
   /** A line of text. y is its middle; align -1 starts at x, 0 centres on it, 1 ends there. Returns the width. */
@@ -113,6 +115,8 @@ export class Sprites {
     for (const back of rim ? [true, false] : [false]) { let p = u; for (const ch of t) { const a = letter(ch, face) * em, m = p + a / 2; this.char(ch, face, x + m * co - v * si, y + m * si + v * co, em, co, si, back ? CLEAR : fill, back ? line : CLEAR, back ? rim : 0, back ? soft : 0); p += a + gap; } } return w; // all outlines first, so none covers the letter before it
   }
   icon(name: Icon, x: number, y: number, em: number, fill: number, { line = CLEAR, rim = 0, soft = 0, angle = 0 } = {}) { this.stamp(symbol(name), x, y, em / 80, Math.cos(angle), Math.sin(angle), fill, line, rim, soft); }
+  /** An aircraft or ship. top: colour of the details, flat: how much of its width is seen while it banks. */
+  craft(name: Craft, x: number, y: number, em: number, angle: number, fill: number, top = CLEAR, { line = CLEAR, rim = 0, flat = 1 } = {}) { const co = Math.cos(angle), si = Math.sin(angle), k = em / 140; this.stamp(model(name, false), x, y, k, co, si, fill, line, rim, 0, flat); if (top) this.stamp(model(name, true), x, y, k, co, si, top, CLEAR, 0, 0, flat); }
   flag(c: number, x: number, y: number, w: number, h: number, { round = 1, line = CLEAR, rim = 0, alpha = 1 } = {}) { const U = 65535 / flagPage.width, V = 65535 / flagPage.height, u = c % FC * FW, v = (c / FC | 0) * FH; this.put(x, y, w / 2, h / 2, 1, 0, (u + 1) * U, (v + 1) * V, (u + FW - 1) * U, (v + FH - 1) * V, ink('#fff', alpha), line, 1, round, rim, 0); }
   box(x: number, y: number, w: number, h: number, round: number, fill: number, line = CLEAR, rim = 0, angle = 0) { this.put(x, y, w / 2 + 1, h / 2 + 1, Math.cos(angle), Math.sin(angle), 0, 0, 0, 0, fill, line, 2, round, rim, 0); }
   glow(x: number, y: number, r: number, fill: number, power = 2) { this.put(x, y, r, r, 1, 0, 0, 0, 0, 0, fill, CLEAR, 3, power, 0, 0); }
