@@ -1,12 +1,12 @@
 import { createRoot } from 'react-dom/client';
 import './style.css';
-import { flagsReady } from './flags.ts';
-import { newGame } from './game.ts';
+import { flagsReady } from './engine/flags.ts';
+import { newGame } from './engine/SimulationEngine.ts';
 import { listen } from './input.ts';
-import * as map from './map.ts';
+import * as map from './engine/MapRenderer.ts';
 import { bump, home, loadOptions, packed, resume, run, ui } from './store.ts';
-import { TODAY } from './travel.tsx';
-import { App } from './ui.tsx';
+import { TODAY } from './components/travel.tsx';
+import { App } from './components/HUD.tsx';
 
 const $ = (id: string) => document.getElementById(id)!;
 if (window !== top || !/^(localhost)?$|\.github\.io$/.test(location.hostname)) document.body.classList.add('framed'); // claude.ai puts its comment button in the bottom right corner

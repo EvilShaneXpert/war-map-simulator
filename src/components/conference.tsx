@@ -1,8 +1,8 @@
 // The peace conference: the map shows the terms, these panels decide them.
-import { C, fights, nm, up } from './state.ts';
-import { nations } from './politics.ts';
-import { BACK, FREE, OPEN, assign, beaten, fate, fateOf, ledger, takers, type Draft, type Fate } from './treaty.ts';
-import { closeTable, dateText, full, now, set, terms, ui, undo } from './store.ts';
+import { C, fights, nm, up } from '../engine/state.ts';
+import { nations } from '../engine/politics.ts';
+import { BACK, FREE, OPEN, assign, beaten, fate, fateOf, ledger, takers, type Draft, type Fate } from '../engine/TreatySystem.ts';
+import { closeTable, dateText, full, now, set, terms, ui, undo } from '../store.ts';
 import { Choice, Find, Flag, Icon, Switch } from './parts.tsx';
 
 const people = (m: number) => m >= .95 ? `${m >= 10 ? Math.round(m) : +m.toFixed(1)} million people` : `${full(m * 1000)} thousand people`, many = (n: number, t: string) => `${full(n)} ${t}${n === 1 ? '' : 's'}`;

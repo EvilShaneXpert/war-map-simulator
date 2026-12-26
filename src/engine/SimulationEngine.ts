@@ -1,13 +1,14 @@
 // One game: starting it on any day since 1914, running the clock, the player's own changes, saving and loading.
 import { N, cityNow, cl, route, terr } from './geo.ts';
-import { CODES, townsOn, worldOn, yearOf, type Nation } from './era.ts';
-import type { Ideology } from './nations.ts';
+import { CODES, townsOn, worldOn, yearOf, type Nation } from '../data/worldData.ts';
+import type { Ideology } from '../data/nations.ts';
 import { C, DT, G, MAX, TDEF, at, capOf, cellsBy, colony, core, ctrl, fights, fort, friend, gdp, hostile, ind, opinion, owner, owner0, ownsBy, pick, pop, power, rad, rest, rnd, setCapital, setOpinion, since, town, unrest, value, works, yearNow, type Country } from './state.ts';
-import { arrow, assign, clearOps, deploy, endOp, fight, look, mobilize, mood, move, needs, orderAttacks, picture, place2, planOffensive, planSea, refresh, runOps, sail, spawn, supply, sweep } from './war.ts';
-import { calmStart, diplomacy, homeFront, revolts, stir } from './politics.ts';
+import { arrow, clearOps, endOp, fight, look, mobilize, move, picture, place2, refresh, runOps, sail, spawn, supply, sweep } from './war.ts';
+import { assign, deploy, diplomacy, mood, needs, orderAttacks, planOffensive, planSea } from './AICommander.ts';
+import { calmStart, homeFront, revolts, stir } from './politics.ts';
 
 const blank = (i: number): Nation => ({ code: 'N' + i, name: '', adj: '', color: '#888888', flag: 'f:#888', leader: '', title: '', ideo: 'democracy', pop: 0, gdp: 0, ind: 0, bud: 0, act: 0, res: 0, air: 0, ships: 0, sea: 0, nukes: 0, tech: 40, stab: 58, cap: -1, capCity: -1, men: 0 });
-const country = (n: Nation, i: number): Country => ({ ...n, i, act0: n.act, pool: Math.round(n.res + n.men * 12000), loss: 0, alive: false, out: false, nw: 0, nu: 0, n0: 0, num: 0, per: 5000, mob: 0, mor: 1, q: 1, am: 1, thr: 1.4, push: 0, lost: 0, sur: 0, ratio: 1, fell: -9, back: -1, stance: 'auto', fleet: 'auto', agg: rnd(), inf: 0, cool: 0, said: -99, home: 0, bloc: null, exh: 0, blk: 0, choked: false, stab0: n.stab, heat: 0, loss1: 0, rebel: -1, cause: -1, claim: 0, seat: n.capCity, made: false, falls: 0, lord: -1, shock: 0 });
+const country = (n: Nation, i: number): Country => ({ ...n, i, act0: n.act, pool: Math.round(n.res + n.men * 12000), loss: 0, alive: false, out: false, nw: 0, nu: 0, n0: 0, num: 0, per: 5000, mob: 0, mor: 1, q: 1, am: 1, thr: 1.4, push: 0, lost: 0, sur: 0, ratio: 1, fell: -9, back: -1, stance: 'auto', fleet: 'auto', agg: rnd(), inf: 0, cool: 0, said: -99, home: 0, bloc: null, exh: 0, blk: 0, choked: false, stab0: n.stab, heat: 0, loss1: 0, rebel: -1, cause: -1, claim: 0, seat: n.capCity, made: false, falls: 0, lord: -1, shock: 0, hue: -1 });
 const step = (y: number, ...s: [number, number][]) => s.reduce((v, [from, x]) => y >= from ? x : v, s[0][1]);
 const LIKE: Record<string, number> = { 'fascism democracy': -20, 'communism fascism': -40, 'communism democracy': -25, 'communism monarchy': -20 };
 
@@ -78,6 +79,6 @@ export function save() {
 }
 export function load(text: string) {
   const d = JSON.parse(text); if (d.v !== 2 || d.n !== N || d.C?.length !== MAX) throw Error('This save is from a different version.'); todo.length = 0; d.tables.rad ??= pack(new Float32Array(N));
-  for (const [k, a] of Object.entries(TABLES)) unpack(d.tables[k], a); const o = new Int8Array(opinion.length); unpack(d.opinion, o); opinion.set(o); C.length = 0; C.push(...d.C.map((c: Country) => ({ ...c, lord: c.lord ?? -1, shock: c.shock ?? 0 }))); Object.assign(G, d.g, { battles: new Map(), changed: [-1], dirty: true }); for (const x of G.ops) x.prio = new Set(x.prio);
+  for (const [k, a] of Object.entries(TABLES)) unpack(d.tables[k], a); const o = new Int8Array(opinion.length); unpack(d.opinion, o); opinion.set(o); C.length = 0; C.push(...d.C.map((c: Country) => ({ ...c, lord: c.lord ?? -1, shock: c.shock ?? 0, hue: c.hue ?? -1 }))); Object.assign(G, d.g, { battles: new Map(), changed: [-1], dirty: true }); for (const x of G.ops) x.prio = new Set(x.prio);
   for (const a of at) a.length = 0; for (const u of G.units) if (!u.sea) at[u.cell].push(u); townsOn(G.date0).forEach((n, i) => cityNow[i] = n); setFort(); count(); refresh();
 }

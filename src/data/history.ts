@@ -2,7 +2,7 @@
 // Countries keep one code through time: RUS is the Russian Empire, the Soviet Union and Russia; AUT is Austria-Hungary, then Austria;
 // TUR the Ottoman Empire, SRB Yugoslavia, CZE Czechoslovakia, IND the British Raj. The extra codes are in nations.ts.
 // shortcut: front lines are drawn for a few days of each war year; a day in between shows the nearest of them. Draw more when a start needs its exact line.
-import { M, N, cellPart, cityCell, homeOf, latDeg, lonDeg } from './geo.ts';
+import { M, N, cellPart, cityCell, homeOf, latDeg, lonDeg } from '../engine/geo.ts';
 
 export const day = (s: string) => { const [y, m = 1, d = 1] = s.split('.').map(Number); return y * 10000 + m * 100 + d; }; // "1939.9.1" to 19390901
 

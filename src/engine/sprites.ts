@@ -40,6 +40,7 @@ function glyph(ch: string, face: Face) {
 /** Symbols are drawn in a box from -50 to 50. */
 const poly = (...P: number[]) => { pen.beginPath(); for (let i = 0; i < P.length; i += 2) i ? pen.lineTo(P[i], P[i + 1]) : pen.moveTo(P[i], P[i + 1]); pen.closePath(); pen.fill(); }, line = (w: number, ...P: number[]) => { pen.lineWidth = w; pen.lineCap = pen.lineJoin = 'round'; pen.beginPath(); for (let i = 0; i < P.length; i += 2) i ? pen.lineTo(P[i], P[i + 1]) : pen.moveTo(P[i], P[i + 1]); pen.stroke(); }, dot = (x: number, y: number, r: number) => { pen.beginPath(); pen.arc(x, y, r, 0, 7); pen.fill(); };
 const frame = () => line(7, -46, -32, 46, -32, 46, 32, -46, 32, -46, -32); // map symbols for troops, as armies draw them
+const cross = () => { frame(); line(6, -44, -30, 44, 30); line(6, -44, 30, 44, -30); }, oval = (w: number, h: number) => { pen.lineWidth = 6; pen.beginPath(); pen.ellipse(0, 0, w, h, 0, 0, 7); pen.stroke(); };
 const ICONS = {
   star: () => poly(...Array.from({ length: 10 }, (_, i) => { const a = -Math.PI / 2 + i * Math.PI / 5, r = i & 1 ? 20 : 50; return [Math.cos(a) * r, Math.sin(a) * r + 3]; }).flat()),
   swords: () => { line(9, -34, -34, 30, 30); line(9, 34, -34, -30, 30); line(9, 8, 36, 36, 8); line(9, -8, 36, -36, 8); },
@@ -54,9 +55,10 @@ const ICONS = {
   up: () => { poly(0, -40, 34, 4, 14, 4, 14, 40, -14, 40, -14, 4, -34, 4); },
   dot: () => dot(0, 0, 40),
   trefoil: () => { dot(0, 0, 9); for (const a of [-Math.PI / 2, Math.PI / 6, Math.PI * 5 / 6]) { pen.beginPath(); pen.arc(0, 0, 46, a - .52, a + .52); pen.arc(0, 0, 15, a + .52, a - .52, true); pen.closePath(); pen.fill(); } },
-  infantry: () => { frame(); line(6, -44, -30, 44, 30); line(6, -44, 30, 44, -30); },
-  armour: () => { frame(); pen.lineWidth = 6; pen.beginPath(); pen.ellipse(0, 0, 27, 15, 0, 0, 7); pen.stroke(); },
-  artillery: () => { frame(); dot(0, 0, 12); }
+  infantry: cross,
+  armour: () => { frame(); oval(27, 15); },
+  artillery: () => { frame(); dot(0, 0, 12); },
+  mechanised: () => { cross(); oval(30, 17); }
 }; export type Icon = keyof typeof ICONS;
 function symbol(name: Icon) { const key = '@' + name, old = book.get(key); if (old) return old; const r = 14, s = .8, w = 80 + 2 * r; pen.clearRect(0, 0, 176, 176); pen.save(); pen.translate(w / 2, w / 2); pen.scale(s, s); pen.fillStyle = pen.strokeStyle = '#000'; ICONS[name](); pen.restore(); return store(key, w, w, r, { ox: 0, oy: 0, adv: 0, em: 80 }); }
 /** Width of a line of text at size 1. */
@@ -135,10 +137,10 @@ export class Arrows {
   ready(): Drawable { if (this.sent !== this.n) { this.sent = this.n; if (this.buf.data !== this.f) this.buf.data = this.f; this.buf.update(Math.max(4, this.n * 32)); } return { geometry: this.g, shader: arrowShader, state: over, count: this.n }; }
   private corner(p: number[], a: number, b: number, c: number, w: number, fill: number, line: number) { if (this.n === this.cap) { this.cap *= 2; const f = new Float32Array(this.cap * 8); f.set(this.f); this.f = f; this.u = new Uint32Array(f.buffer); } const o = this.n++ * 8, { f, u } = this; f[o] = p[0]; f[o + 1] = p[1]; f[o + 2] = a; f[o + 3] = b; f[o + 4] = c; f[o + 5] = w; u[o + 6] = fill; u[o + 7] = line; }
   /** Through screen points. Returns the middle of the shaft and its direction for a caption, or null when it is too short to see. */
-  add(pts: [number, number][], half: number, c: RGB, { grow = 1, line = CLEAR, rim = 1 } = {}) {
+  add(pts: [number, number][], half: number, c: RGB, { grow = 1, line = CLEAR, rim = 1, see = 1 } = {}) {
     if (pts.length < 2) return null; const S: [number, number][] = []; for (let i = 0; i < pts.length - 1; i++) { const a = pts[i - 1] || pts[i], b = pts[i], c = pts[i + 1], d = pts[i + 2] || c, n = Math.max(2, Math.min(48, Math.round(Math.hypot(c[0] - b[0], c[1] - b[1]) / 9))); for (let j = 0; j < n; j++) { const t = j / n, t2 = t * t, t3 = t2 * t, s = (q: 0 | 1) => .5 * (2 * b[q] + (c[q] - a[q]) * t + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * t2 + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * t3); S.push([s(0), s(1)]); } } S.push(pts[pts.length - 1]);
     const D = [0]; for (let i = 1; i < S.length; i++) D.push(D[i - 1] + Math.hypot(S[i][0] - S[i - 1][0], S[i][1] - S[i - 1][1])); const full = D[D.length - 1] * grow; if (full < 14) return null; half = Math.min(half, full * .16); const neck = full - half * 2.5;
-    const pt = (d: number): [number, number] => { let i = 1, e = D.length - 1; while (i < e) { const m = i + e >> 1; if (D[m] < d) i = m + 1; else e = m; } const t = (d - D[i - 1]) / (D[i] - D[i - 1] || 1); return [S[i - 1][0] + (S[i][0] - S[i - 1][0]) * t, S[i - 1][1] + (S[i][1] - S[i - 1][1]) * t]; }, tone = (t: number) => ink([0, 1, 2].map(k => Math.min(255, c[k] * (1 + .3 * t))) as RGB, t < .35 ? t / .35 * .74 : .74 + (t - .35) / .65 * .24);
+    const pt = (d: number): [number, number] => { let i = 1, e = D.length - 1; while (i < e) { const m = i + e >> 1; if (D[m] < d) i = m + 1; else e = m; } const t = (d - D[i - 1]) / (D[i] - D[i - 1] || 1); return [S[i - 1][0] + (S[i][0] - S[i - 1][0]) * t, S[i - 1][1] + (S[i][1] - S[i - 1][1]) * t]; }, tone = (t: number) => ink([0, 1, 2].map(k => Math.min(255, c[k] * (1 + .3 * t))) as RGB, see * (t < .35 ? t / .35 * .74 : .74 + (t - .35) / .65 * .24));
     const n = pt(neck), tip = pt(full), l = Math.hypot(tip[0] - n[0], tip[1] - n[1]) || 1, dx = (tip[0] - n[0]) / l, dy = (tip[1] - n[1]) / l, hw = half * 2.15, top = tone(1);
     const L = [n[0] - dy * hw, n[1] + dx * hw], R = [n[0] + dy * hw, n[1] - dx * hw]; this.corner(L, l * 2 * hw / Math.hypot(l, hw), 0, 0, rim, top, line); this.corner(R, 0, l * 2 * hw / Math.hypot(l, hw), 0, rim, top, line); this.corner(tip, 0, 0, l, rim, top, line);
     const steps = Math.max(3, Math.min(180, Math.round(neck / 9))); let was: { a: number[]; b: number[]; w: number; f: number } | null = null; for (let i = 0; i <= steps; i++) { const d = i === steps ? neck + rim + 1 : neck * i / steps, p = pt(d), q = pt(Math.min(full, d + 4)), m = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ex = (q[0] - p[0]) / m, ey = (q[1] - p[1]) / m, w = half * (.3 + .7 * (i / steps) ** .7), now = { a: [p[0] - ey * w, p[1] + ex * w], b: [p[0] + ey * w, p[1] - ex * w], w, f: tone(d / full) };

@@ -1,6 +1,6 @@
 // The state of a running game, and the small questions everything else asks about it. No page code in here, so tests can run whole wars in Node.
 import { N, cityNow, cityOf, cl, nbs, place } from './geo.ts';
-import { CODES, idx, toDate, yearOf, type Nation } from './era.ts';
+import { CODES, idx, toDate, yearOf, type Nation } from '../data/worldData.ts';
 
 export const DT = .25, MAX = 320, SPARE = CODES.length; // one tick is six hours; the slots from SPARE on are for rebels and nations made in play
 export const TDEF = [1, 1.15, 1.45, 1.05, 1.25], TMOVE = [1, .8, .5, .85, .55]; // plains, hills, mountains, desert, jungle
@@ -11,7 +11,7 @@ export interface Bloc { mem: number[]; join: Int32Array; list: Area[]; own: numb
 export interface Country extends Nation {
   i: number; act0: number; pool: number; loss: number; alive: boolean; out: boolean; nw: number; nu: number; n0: number; num: number; per: number; mob: number; mor: number; q: number; am: number; thr: number; push: number;
   lost: number; sur: number; ratio: number; fell: number; back: number; stance: 'auto' | 'attack' | 'hold'; fleet: 'auto' | 'blockade' | 'guard'; agg: number; inf: number; cool: number; said: number; home: number; bloc: Bloc | null;
-  /** the country it obeys, -1 for none */ lord: number; /** will to fight broken by nuclear strikes, on the scale of land lost */ shock: number;
+  /** the country it obeys, -1 for none */ lord: number; /** will to fight broken by nuclear strikes, on the scale of land lost */ shock: number; /** the colour it wears in war, a place in HUES of camps.ts, -1 at peace */ hue: number;
   /** war exhaustion 0-100, share of trade cut off by enemy fleets, calm it returns to, average unrest, the country it rose against, the country it wants to join, the land value it is judged by after a fall, its natural capital, made in play, how often it has been overrun */
   exh: number; blk: number; choked: boolean; stab0: number; heat: number; loss1: number; rebel: number; cause: number; claim: number; seat: number; made: boolean; falls: number;
 }

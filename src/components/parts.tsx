@@ -1,7 +1,7 @@
 // Small pieces used all over the interface.
 import { useEffect, useState, type ReactNode } from 'react';
-import { C } from './state.ts';
-import { flagUrl } from './flags.ts';
+import { C } from '../engine/state.ts';
+import { flagUrl } from '../engine/flags.ts';
 
 const blade = (a: number) => { const p = (r: number, d: number) => { const t = (a + d) * Math.PI / 180; return (12 + r * Math.cos(t)).toFixed(1) + ' ' + (12 + r * Math.sin(t)).toFixed(1); }; return <path key={a} d={`M${p(3.4, -30)}L${p(9.8, -30)}A9.8 9.8 0 0 1 ${p(9.8, 30)}L${p(3.4, 30)}A3.4 3.4 0 0 0 ${p(3.4, -30)}Z`} />; };
 const ICONS: Record<string, ReactNode> = {

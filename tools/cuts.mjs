@@ -1,5 +1,5 @@
 // Old borders that run through the middle of today's provinces. build-map.mjs cuts the provinces along them,
-// and src/history.ts refers to the pieces by name. Points are "longitude latitude"; a ring may run far outside
+// and src/data/history.ts refers to the pieces by name. Points are "longitude latitude"; a ring may run far outside
 // its scope ("COUNTRY" or "COUNTRY:Province|Province"), because only ground inside the scope is cut.
 const back = s => s.split(',').map(p => p.trim()).reverse().join(', ');
 

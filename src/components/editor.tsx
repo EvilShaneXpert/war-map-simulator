@@ -1,13 +1,13 @@
 // The nation editor: name, leader, ideology, colour, flag, capital and every number. Also used to design a new nation.
 import { useState } from 'react';
-import { cellProv, cities, cityNow, provName } from './geo.ts';
-import type { Ideology } from './nations.ts';
-import { C, G, ctrl } from './state.ts';
-import { invite } from './treaty.ts';
-import { dress, moveCapital, setStat, type Stat } from './game.ts';
-import { found, restore, type Founding } from './politics.ts';
-import * as map from './map.ts';
-import { change, choose, remember, bump, say, set, setTool, ui } from './store.ts';
+import { cellProv, cities, cityNow, provName } from '../engine/geo.ts';
+import type { Ideology } from '../data/nations.ts';
+import { C, G, ctrl } from '../engine/state.ts';
+import { invite } from '../engine/TreatySystem.ts';
+import { dress, moveCapital, setStat, type Stat } from '../engine/SimulationEngine.ts';
+import { found, restore, type Founding } from '../engine/politics.ts';
+import * as map from '../engine/MapRenderer.ts';
+import { change, choose, remember, bump, say, set, setTool, ui } from '../store.ts';
 import { Flag, NumberField, Window } from './parts.tsx';
 
 export const IDEOLOGY: Record<Ideology, string> = { democracy: 'Democracy', monarchy: 'Monarchy', autocracy: 'Autocracy', communism: 'Communism', fascism: 'Fascism', theocracy: 'Theocracy' };

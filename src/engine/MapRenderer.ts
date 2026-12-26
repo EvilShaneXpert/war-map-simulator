@@ -1,25 +1,27 @@
 // The map on screen, drawn by PixiJS: sea, land, borders and front lines here; names in labels.ts, armies in overlay.ts.
 import 'pixi.js/unsafe-eval';
 import { Buffer, BufferImageSource, BufferUsage, CanvasSource, Container, Geometry, GlProgram, RenderContainer, RenderTexture, Shader, State, UniformGroup, WebGLRenderer, type Renderer } from 'pixi.js';
-import { HQ, N, Q, WQ, arc, cellProv, cities, cl, cx, cy, terr } from './geo.ts';
-import { C, G, MAX, ctrl, isH, owner, rad, sideOf, unrest } from './state.ts';
+import { HQ, N, Q, WQ, arc, cellProv, cities, cl, coast, cx, cy, terr } from './geo.ts';
+import { C, G, MAX, ctrl, isF, isH, owner, rad, unrest } from './state.ts';
+import { HUES } from './camps.ts';
 import * as cam from './camera.ts';
-import { cam as eye, ease, lerp, scale, view } from './camera.ts';
+import { calm, cam as eye, ease, lerp, scale, view } from './camera.ts';
 import { FINE, FULL, LAND, LITE, TN, cellA, cellArcs, cellAt, coastArcs, fineRivers, innerArcs, landArcs, refine, riverLines, segments, stateArcs, type Segments, type Tiles } from './shapes.ts';
 import { Arrows, Sprites, fly as flyFlags, prepare, rgb, warmUp, type Drawable, type RGB } from './sprites.ts';
 import { busy as labelsBusy, counters, drawCities, drawNames, layout, refit, rename } from './labels.ts';
-import { drawEffects, drawWar, lively, measure } from './overlay.ts';
-import { outcome, stake, type Draft } from './treaty.ts';
-import * as blast from './blast.ts';
+import { beat, drawEffects, drawWar, lively, measure } from './overlay.ts';
+import * as line from './frontline.ts';
+import { outcome, stake, type Draft } from './TreatySystem.ts';
+import * as blast from './VFXEngine.ts';
 
-export type Mode = 'political' | 'unrest' | 'terrain';
+export type Mode = 'war' | 'political' | 'unrest' | 'terrain';
 /** What the map shows. Change it through set(). */
-export const opt = { mode: 'political' as Mode, names: true, units: true, focus: false };
+export const opt = { mode: 'war' as Mode, names: true, units: true };
 export let selected = -1; let hovered = -1, picked: Set<number> = new Set(); // country, state under the mouse, cells marked for a new nation or a transfer
 /** Half-finished drawing of the player: map points, and what they will become. */
 export const sketch = { kind: '' as '' | 'arrow' | 'line', pts: [] as [number, number][], ink: [200, 40, 34] as RGB };
 
-const SEA: RGB = [11, 22, 38], HALO: RGB = [34, 66, 98], RED: RGB = [224, 54, 44], BLUE: RGB = [66, 132, 232], v3 = (c: RGB) => `vec3(${c.map(x => (x / 255).toFixed(4)).join()})`;
+const SEA: RGB = [11, 22, 38], HALO: RGB = [34, 66, 98], GLOOM: RGB = [16, 16, 28], TEAL: RGB = [24, 56, 68], v3 = (c: RGB) => `vec3(${c.map(x => (x / 255).toFixed(4)).join()})`;
 // ================================================================ shaders
 const camera = new UniformGroup({ uCam: { value: new Float32Array(3), type: 'vec3<f32>' }, uView: { value: new Float32Array(2), type: 'vec2<f32>' }, uOff: { value: 0, type: 'f32' }, uPx: { value: 1, type: 'f32' }, uZoom: { value: 1, type: 'f32' }, uWave: { value: blast.waves, type: 'vec4<f32>', size: 4 } });
 const HEAD = `#version 300 es
@@ -30,7 +32,7 @@ vec4 clipPos(vec2 p, float z) { return vec4(p / uView * vec2(2., -2.), z, 1.); }
 vec4 paint(int i, int page) { return texelFetch(uLand, ivec2(i & 255, (i >> 8) + page), 0); }
 `;
 const ROWS = Math.ceil(N / 256), texels = new Uint8Array(256 * ROWS * 2 * 4), land = new BufferImageSource({ resource: texels, width: 256, height: ROWS * 2, format: 'rgba8unorm', scaleMode: 'nearest', alphaMode: 'no-premultiply-alpha' });
-let near = RenderTexture.create({ width: 8, height: 8 }); // red: closeness to a national border or the coast, green and blue: the glow of a front line on either side, alpha: edge of the selected country
+let near = RenderTexture.create({ width: 8, height: 8 }); // red: closeness to a national border or the coast, green: to a front line, alpha: edge of the selected country
 
 /** What kind of ground lies where (hills, mountains, desert, jungle), blurred so that one fades into the next. */
 const FIELD = (() => { const w = 1024, h = Math.round(w * HQ / WQ), k = w / WQ, W = new Float32Array(w * h), A = new Float32Array(w * h * 4), D = new Uint8Array(w * h * 4); for (let i = 0; i < N; i++) { const r = Math.sqrt(cellA[i]) * .8 * k + 1, x = cx[i] * k, y = cy[i] * k; for (let v = Math.max(0, Math.ceil(y - r)); v <= Math.min(h - 1, y + r); v++) for (let u = Math.max(0, Math.ceil(x - r)); u <= Math.min(w - 1, x + r); u++) { const g = 1 - ((u - x) ** 2 + (v - y) ** 2) / r ** 2; if (g <= 0) continue; W[v * w + u] += g; if (terr[i]) A[4 * (v * w + u) + terr[i] - 1] += g; } } for (let p = 0; p < D.length; p++) D[p] = 255 * A[p] / (W[p >> 2] || 1); return new BufferImageSource({ resource: D, width: w, height: h, format: 'rgba8unorm', scaleMode: 'linear', alphaMode: 'no-premultiply-alpha' }); })();
@@ -45,29 +47,33 @@ vec3 relief(vec3 k) { vec4 t = texture(uTerr, vMap / vec2(${WQ}., ${HQ}.)); floa
   float open = (1. - wood) * max(0., 1. - t.r - 2. * t.g - 2. * t.b - t.a) * smoothstep(9., 26., 2.2 * s); if (open > 0.) { float an = rnd(ivec2(vCell, 7)) * 3.14; vec2 f = mat2(cos(an), sin(an), -sin(an), cos(an)) * vMap / vec2(3.1, 2.4); float row = floor(f.y), wide = 1. + .7 * rnd(ivec2(row, vCell)); f.x = f.x / wide + row * .37; vec2 e = min(fract(f), 1. - fract(f)) * vec2(3.1 * wide, 2.4) * s; k *= 1. + open * ((rnd(ivec2(floor(f))) - .5) * .17 - .07 * (1. - smoothstep(.4, 1.5, min(e.x, e.y)))); }
   k *= 1. + t.b * .09 * sin(dot(vMap, vec2(.5, .86)) * 1.1 + noise(vMap / 14.).x * 9.) * smoothstep(4., 10., 5.7 * s); return mix(k, vec3(.95, .96, .98), t.g * smoothstep(.66, .86, h / max(sum, .01)) * .55); }
 `;
-const WATER = `vec4(mix(${v3(SEA)}, ${v3(HALO)}, texture(uNear, gl_FragCoord.xy / uView).r), 1.)`; // lighter near the shore
-const detail = new UniformGroup({ uDeep: { value: 0, type: 'f32' } });
-/** Land. Occupied ground is striped in its owner's colour; borders shade inwards; fronts glow in the colours of both sides. */
+/** How near the coast is, far out to sea, for the wide glow around a world at war. */
+const SHORE = (() => { const w = 1024, h = Math.round(w * HQ / WQ), k = w / WQ, R = 13, D = new Uint8Array(w * h); for (let i = 0; i < N; i++) if (coast[i]) { const x = cx[i] * k, y = cy[i] * k; for (let v = Math.max(0, Math.ceil(y - R)); v <= Math.min(h - 1, y + R); v++) for (let u = Math.ceil(x - R); u <= x + R; u++) { const p = v * w + (u + w) % w, g = 255 * (1 - Math.hypot(u - x, v - y) / R); if (g > D[p]) D[p] = g; } } return new BufferImageSource({ resource: D, width: w, height: h, format: 'r8unorm', scaleMode: 'linear', alphaMode: 'no-premultiply-alpha' }); })();
+/** The light over the map: uWar turns a peaceful day into the dark of a world at war, uDip is the short blackout when the last war is over. */
+const detail = new UniformGroup({ uDeep: { value: 0, type: 'f32' }, uWar: { value: 0, type: 'f32' }, uDip: { value: 0, type: 'f32' }, uNow: { value: 0, type: 'f32' } });
+const LIGHT = `uniform sampler2D uNear, uShore; uniform float uWar, uDip; vec4 lit(vec3 k) { vec2 v = gl_FragCoord.xy / uView - .5; return vec4(k * (1. - uWar * .55 * dot(v, v)) * (1. - uDip), 1.); }
+vec4 water(vec2 p, float n) { float s = texture(uShore, vec2(fract(p.x / ${WQ}.), p.y / ${HQ}.)).r; return lit(mix(mix(${v3(SEA)}, ${v3(HALO)}, n), mix(${v3(GLOOM)}, ${v3(TEAL)}, min(1., s * s * .8 + n * .4)), uWar)); } // lighter near the shore
+`;
+/** Land. Occupied ground is striped in its owner's colour, borders shade inwards, and fronts glow in the colours of both sides. In the war look the front itself creeps and flashes instead. */
 const fillShader = new Shader({ glProgram: GlProgram.from({ name: 'land', vertex: HEAD + `in vec4 aData; flat out int vCell; out vec2 vMap;
-void main() { vCell = aData.z > 65534. ? -1 : int(aData.z); vMap = aData.xy; gl_Position = clipPos(at(vMap), 1. - aData.w / 32768.); }`, fragment: HEAD + NOISE + blast.BURN + `uniform sampler2D uNear; flat in int vCell; in vec2 vMap; out vec4 o;
-${RELIEF}void main() { if (vCell < 0) { o = ${WATER}; return; } vec4 c = paint(vCell, 0), b = paint(vCell, ${ROWS}); vec3 k = c.rgb;
+void main() { vCell = aData.z > 65534. ? -1 : int(aData.z); vMap = aData.xy; gl_Position = clipPos(at(vMap), 1. - aData.w / 32768.); }`, fragment: HEAD + NOISE + blast.BURN + line.PALETTE + line.CREEP + LIGHT + `flat in int vCell; in vec2 vMap; out vec4 o;
+${RELIEF}void main() { vec4 n = texture(uNear, gl_FragCoord.xy / uView); if (vCell < 0) { o = water(vMap, max(n.r, uWar)); return; } vec4 c = paint(vCell, 0), b = paint(vCell, ${ROWS}); vec3 k = c.rgb; if (uWar > 0.) k = creep(k, vCell, vMap);
   if (uDeep > 0.) k = mix(k, relief(k), uDeep);
   if (c.a < .9) k = mix(k, b.rgb, .6 * smoothstep(.36, .64, abs(fract((vMap.x + vMap.y) * uCam.z / (13. * uPx)) - .5) * 2.));
-  if (b.a > 0.) { float n = noise(vMap / 46. + 5.).x * .6 + noise(vMap / 17.).x * .4; k = mix(k, vec3(.58, .66, .1), b.a * (.16 + .5 * smoothstep(.72 - .4 * b.a, .95 - .4 * b.a, n))); } k = burnt(k, vMap); // fallout, then burnt ground
-  vec4 n = texture(uNear, gl_FragCoord.xy / uView); float deep = dot(k, vec3(.3, .59, .11));
-  k = mix(k, mix(vec3(deep), k, 1.35) * .5, n.r * .72); k += n.a * vec3(.2, .2, .17); k = mix(k, ${v3(RED)}, n.g * .62); k = mix(k, ${v3(BLUE)}, n.b * .62); o = vec4(k, 1.); }` }), resources: { camera, detail, ground: blast.ground, uLand: land, uTerr: FIELD, uNear: near.source } });
-const seaShader = new Shader({ glProgram: GlProgram.from({ name: 'sea', vertex: HEAD + `in vec2 aPos; void main() { gl_Position = vec4(aPos, 1., 1.); }`, fragment: HEAD + `uniform sampler2D uNear; out vec4 o; void main() { o = ${WATER}; }` }), resources: { camera, uLand: land, uNear: near.source } }), whole = new Geometry({ topology: 'triangle-list', attributes: { aPos: { buffer: new Buffer({ data: new Float32Array([-1, -1, 3, -1, -1, 3]), usage: BufferUsage.VERTEX }), format: 'float32x2' } } });
+  float hot = 0.; if (b.a > 0.) { float n = noise(vMap / 46. + 5.).x * .6 + noise(vMap / 17.).x * .4, f = smoothstep(.72 - .4 * b.a, .95 - .4 * b.a, n); k = mix(k, vec3(.58, .66, .1), b.a * (.16 + .5 * f)); hot = b.a * f * (.6 + .4 * sin(uGlow * 1.8 + n * 9.)) * uWar; } k = burnt(k, vMap) + vec3(.26, .42, .02) * hot; // fallout, which glows in the dark, and burnt ground
+  float deep = dot(k, vec3(.3, .59, .11)), h = n.g > 0. ? cell(vCell, 2).z : -1.;
+  k = mix(k, mix(vec3(deep), k, 1.35) * .5, n.r * mix(.72, .34, uWar)); k += n.a * vec3(.2, .2, .17); if (h >= 0.) k = mix(k, EDGE[int(h)], n.g * .62 * (1. - uWar)); o = lit(k); }` }), resources: { camera, detail, ground: blast.ground, uLand: land, uTerr: FIELD, uNear: near.source, uShore: SHORE, uFront: line.front } });
+const seaShader = new Shader({ glProgram: GlProgram.from({ name: 'sea', vertex: HEAD + `in vec2 aPos; void main() { gl_Position = vec4(aPos, 1., 1.); }`, fragment: HEAD + LIGHT + `out vec4 o; void main() { o = water(uCam.xy + (gl_FragCoord.xy - uView * .5) * vec2(1., -1.) / uCam.z, texture(uNear, gl_FragCoord.xy / uView).r); }` }), resources: { camera, detail, uLand: land, uNear: near.source, uShore: SHORE } }), whole = new Geometry({ topology: 'triangle-list', attributes: { aPos: { buffer: new Buffer({ data: new Float32Array([-1, -1, 3, -1, -1, 3]), usage: BufferUsage.VERTEX }), format: 'float32x2' } } });
 
 const SEG = HEAD + `in vec4 aSeg; in vec2 aMeta; uniform float uW; flat out float vLen; flat out ivec2 vSide; out vec2 vUv;
 void main() { vec2 a = at(aSeg.xy), b = at(aSeg.zw), d = b - a; vLen = length(d); vec2 t = vLen > 0. ? d / vLen : vec2(1., 0.), n = vec2(-t.y, t.x); float w = uW * uPx, r = w + 1., u = (gl_VertexID & 1) == 0 ? -r : r, v = gl_VertexID < 2 ? -r : vLen + r; vUv = vec2(v, u); vSide = ivec2(aMeta); gl_Position = clipPos(a + t * v + n * u, 0.); }`,
-  FRAGHEAD = HEAD + `uniform float uW; uniform vec4 uInk; flat in float vLen; flat in ivec2 vSide; in vec2 vUv; out vec4 o; float far() { return length(vec2(vUv.x - clamp(vUv.x, 0., vLen), vUv.y)); }
+  FRAGHEAD = HEAD + line.PALETTE + `uniform float uW; uniform vec4 uInk; flat in float vLen; flat in ivec2 vSide; in vec2 vUv; out vec4 o; float far() { return length(vec2(vUv.x - clamp(vUv.x, 0., vLen), vUv.y)); }
 `;
 const FRAGS = {
   line: `void main() { float a = clamp(uW * uPx + .5 - far(), 0., 1.) * uInk.a; if (a <= 0.) discard; o = vec4(uInk.rgb * a, a); }`, // one colour
   tint: `void main() { float a = clamp(uW * uPx + .5 - far(), 0., 1.) * uInk.a; if (a <= 0.) discard; o = vec4(paint(max(vSide.x, vSide.y) - 1, 0).rgb * uInk.r * a, a); }`, // the land's own colour, darker
   soft: `void main() { float f = 1. - clamp(far() / (uW * uPx), 0., 1.); o = uInk * f * f; }`, // closeness to a line, on any channel
-  sides: `void main() { float f = 1. - clamp(far() / (uW * uPx), 0., 1.); int s = vUv.y > 0. ? vSide.y : vSide.x; o = vec4(0., s == 1 ? f * f : 0., s == 2 ? f * f : 0., 0.); }`, // the same in the channel of the side it lies on
-  duel: `void main() { float d = far(), a = clamp(uW * uPx + .5 - d, 0., 1.); if (a <= 0.) discard; int s = vUv.y > 0. ? vSide.y : vSide.x; vec3 c = s == 1 ? ${v3([255, 92, 74])} : ${v3([96, 164, 255])}; o = vec4(c * a, a); }` // a band in the colours of both sides
+  duel: `void main() { float d = far(), a = clamp(uW * uPx + .5 - d, 0., 1.); if (a <= 0.) discard; o = vec4(min(EDGE[vUv.y > 0. ? vSide.y : vSide.x] * 1.12 + .04, 1.) * a, a); }` // a band in the colours of both sides
 };
 const FLAT = new State(), SOLID = new State(), OVER = new State(), LIGHTEST = new State(); FLAT.blend = SOLID.blend = false; SOLID.depthTest = true; SOLID.depthMask = true; OVER.blend = true; LIGHTEST.blend = true; LIGHTEST.blendMode = 'max';
 type Pen = keyof typeof FRAGS; interface Brush { shader: Shader; style: UniformGroup<{ uW: { value: number; type: 'f32' }; uInk: { value: Float32Array; type: 'vec4<f32>' } }> }
@@ -131,28 +137,34 @@ const PEAK = (() => {
 const mix = new Float32Array(N * 3), goal = new Float32Array(N * 3); let painting = true, first = true;
 /** Country colours a little deeper than in the tables, to sit well on a dark screen. */
 export function tone(hex: string): RGB { const c = rgb(hex), m = c[0] * .3 + c[1] * .59 + c[2] * .11; return c.map(v => cl((m + (v - m) * 1.22) * .8, 14, 232)) as RGB; }
-const RAMP: [number, RGB][] = [[0, [38, 74, 78]], [25, [64, 98, 78]], [45, [142, 134, 70]], [62, [206, 134, 48]], [80, [198, 58, 36]], [100, [140, 16, 28]]], GROUND: RGB[] = [[104, 134, 84], [150, 142, 92], [122, 108, 98], [196, 168, 112], [56, 108, 66]], DULL: RGB = [92, 96, 104], FAR: RGB = [58, 64, 74];
+const RAMP: [number, RGB][] = [[0, [38, 74, 78]], [25, [64, 98, 78]], [45, [142, 134, 70]], [62, [206, 134, 48]], [80, [198, 58, 36]], [100, [140, 16, 28]]], GROUND: RGB[] = [[104, 134, 84], [150, 142, 92], [122, 108, 98], [196, 168, 112], [56, 108, 66]], FAR: RGB = [58, 64, 74], EARTH: RGB = [62, 31, 24], CREAM: RGB = [255, 236, 190]; // neutral ground in a world at war, and what is chosen there
 const heat = (v: number): RGB => { let i = 1; while (i < RAMP.length - 1 && RAMP[i][0] < v) i++; const [a, p] = RAMP[i - 1], [b, q] = RAMP[i], t = cl((v - a) / (b - a), 0, 1); return p.map((x, k) => lerp(x, q[k], t)) as RGB; };
 let deal: Draft | null = null, held: ArrayLike<number> = ctrl, owns: ArrayLike<number> = owner; // who holds a cell and whom it belongs to: the facts, or the terms at a peace conference
 /** Show the terms of a treaty instead of the facts, until called with null. */
 export function preview(d: Draft | null) { const old = held; deal = d; [held, owns] = d ? outcome(d) : [ctrl, owner]; for (let i = 0; i < N; i++) if (old[i] !== held[i]) stale?.add(old[i]).add(held[i]); namesDue = 1; colourDirty = borderDirty = true; redraw(); }
+/** The war look: as soon as somebody fights, the world goes dark and only the countries at war have colours. night: how far that has come, 0 to 1. */
+let lit = false, night = 0, dip = -1e9, pace = 130, beaten = -1, waved = 0, dull: RGB[] = []; const dark = () => opt.mode === 'war' && !deal && G.wars.some(w => G.t > 0 || w.t0 >= 0);
+/** What a cell looks like in the war look under a holder: dark at home, brighter where it was taken from somebody or belongs to a puppet. */
+const shade = (i: number, h: number): RGB => { const q = C[h].hue, c = q < 0 ? dull[h] : HUES[q][C[h].lord < 0 && isF(owner[i], h) ? 'home' : 'taken']; return h === selected ? c.map((v, k) => lerp(v, CREAM[k], .13)) as RGB : c; };
+const touch = (i: number, c: RGB, hot: boolean) => { if (picked.has(i)) c = [lerp(c[0], 255, .55), lerp(c[1], 214, .55), lerp(c[2], 90, .55)]; const up = hot ? lit ? 1.45 : 1.1 : 1; for (let k = 0; k < 3; k++) goal[3 * i + k] = Math.min(255, c[k] * up); }, pointed = () => hovered >= 0 && eye.z > .7 ? hovered : -1;
+/** A wave has passed: the cell has its new colour at once. */
+const dab = (i: number) => { const h = line.shown[i]; touch(i, shade(i, h), cellProv[i] * MAX + ctrl[i] === pointed()); for (let k = 0; k < 3; k++) mix[3 * i + k] = goal[3 * i + k]; line.wear(i, C[h].hue); painting = true; };
 function recolour(flash: number[] | null) { // every cell takes its holder's colour; freshly taken ground lights up for a moment
   if (flash) for (const i of flash) if (i >= 0) for (let k = 0; k < 3; k++) mix[3 * i + k] = lerp(mix[3 * i + k], 255, .5);
-  const war = opt.focus && G.wars.length > 0 && !deal, plain = C.map(c => tone(c.color)), own = C.map((c, i) => { const l = deal?.lords.get(i) ?? c.lord; return l >= 0 ? plain[i].map((v, k) => lerp(v, plain[l][k], .5)) as RGB : plain[i]; }), mode = deal ? 'political' : opt.mode, // a puppet leans towards the colour of its overlord
-    shade = C.map((c, i) => { const b = war && !c.nw ? DULL : own[i]; return i === selected ? b.map(v => Math.min(255, v * 1.12 + 10)) as RGB : b; }), hot = hovered >= 0 && eye.z > .7 ? hovered : -1;
+  const plain = C.map(c => tone(c.color)), own = C.map((c, i) => { const l = deal?.lords.get(i) ?? c.lord; return l >= 0 ? plain[i].map((v, k) => lerp(v, plain[l][k], .5)) as RGB : plain[i]; }), mode = deal ? 'political' : opt.mode, // a puppet leans towards the colour of its overlord
+    calmly = own.map((b, i) => i === selected ? b.map(v => Math.min(255, v * 1.12 + 10)) as RGB : b), hot = pointed(); dull = plain.map(c => c.map((v, k) => lerp(EARTH[k], v, .08)) as RGB);
   for (let i = 0, p = 256 * ROWS * 4; i < N; i++, p += 4) {
-    let c = mode === 'unrest' ? heat(unrest[i]) : mode === 'terrain' ? GROUND[terr[i]] : deal && !stake(deal, i) ? FAR : shade[held[i]]; if (picked.has(i)) c = [lerp(c[0], 255, .55), lerp(c[1], 214, .55), lerp(c[2], 90, .55)]; const up = cellProv[i] * MAX + ctrl[i] === hot ? 1.1 : 1; goal[3 * i] = Math.min(255, c[0] * up); goal[3 * i + 1] = Math.min(255, c[1] * up); goal[3 * i + 2] = Math.min(255, c[2] * up);
-    const o = own[owns[i]]; texels[p] = o[0]; texels[p + 1] = o[1]; texels[p + 2] = o[2]; texels[p + 3] = 255 * rad[i]; texels[4 * i + 3] = mode === 'political' && held[i] !== owns[i] && !(deal && !stake(deal, i)) ? 0 : 255;
-  } painting = true;
+    const h = lit ? line.shown[i] : held[i]; line.wear(i, C[h].hue); touch(i, mode === 'unrest' ? heat(unrest[i]) : mode === 'terrain' ? GROUND[terr[i]] : deal && !stake(deal, i) ? FAR : lit ? shade(i, h) : calmly[h], cellProv[i] * MAX + ctrl[i] === hot);
+    const o = own[owns[i]]; texels[p] = o[0]; texels[p + 1] = o[1]; texels[p + 2] = o[2]; texels[p + 3] = 255 * rad[i]; texels[4 * i + 3] = !lit && (mode === 'political' || mode === 'war') && held[i] !== owns[i] && !(deal && !stake(deal, i)) ? 0 : 255;
+  } painting = true; if (lit) line.redye(shade);
 }
-function blend(dt: number) { let far = false; const t = first ? 1 : 1 - Math.exp(-dt / 130); for (let j = 0; j < 3 * N; j++) { const d = goal[j] - mix[j]; if (d) { mix[j] = Math.abs(d) < .6 ? goal[j] : mix[j] + d * t; if (mix[j] !== goal[j]) far = true; } } for (let i = 0; i < N; i++) { texels[4 * i] = mix[3 * i]; texels[4 * i + 1] = mix[3 * i + 1]; texels[4 * i + 2] = mix[3 * i + 2]; } land.update(); painting = far; }
+function blend(dt: number) { let far = false; const t = first ? 1 : 1 - Math.exp(-dt / pace); for (let j = 0; j < 3 * N; j++) { const d = goal[j] - mix[j]; if (d) { mix[j] = Math.abs(d) < .6 ? goal[j] : mix[j] + d * t; if (mix[j] !== goal[j]) far = true; } } for (let i = 0; i < N; i++) { texels[4 * i] = mix[3 * i]; texels[4 * i + 1] = mix[3 * i + 1]; texels[4 * i + 2] = mix[3 * i + 2]; } land.update(); painting = far; if (!far) pace = 130; }
 
 // ================================================================ lines that move with the war
 let lod = 0; const edgeOf = (inside: (i: number) => boolean) => { const L: number[] = []; for (let a = 0; a < arc.n; a++) { const l = arc.l[a], r = arc.r[a]; if ((l > 0 && inside(l - 1)) !== (r > 0 && inside(r - 1)) && !arc.seam[a]) L.push(a); } return L; };
-export const sideMark = (c: number) => { const w = G.wars.find(w => sideOf(w, c) >= 0); return w && sideOf(w, c) ? 2 : 1; }; // 1 red, 2 blue
 function reborder() {
-  const a: number[] = [], b: number[] = [], f: number[] = [], P = [FULL, LITE, FINE][lod], war = G.wars.length > 0 && !deal; for (const k of landArcs) { const l = arc.l[k] - 1, r = arc.r[k] - 1; if (held[l] !== held[r]) { a.push(k); if (war && isH(ctrl[l], ctrl[r])) f.push(k); } else if (owns[l] !== owns[r]) b.push(k); }
-  live.border.set(segments(a, P)); live.held.set(segments(b, P)); const marks = new Map<number, number>(), mark = (c: number) => { let m = marks.get(c); if (!m) marks.set(c, m = sideMark(c)); return m; }; live.front.set(segments(f, P, false, k => { const l = ctrl[arc.l[k] - 1], r = ctrl[arc.r[k] - 1], m = mark(l); return [m, mark(r) === m ? 3 - m : mark(r)]; }));
+  const a: number[] = [], b: number[] = [], f: number[] = [], P = [FULL, LITE, FINE][lod], war = G.wars.length > 0 && !deal; for (const k of landArcs) { const l = arc.l[k] - 1, r = arc.r[k] - 1; if (held[l] !== held[r]) { const foe = war && isH(ctrl[l], ctrl[r]); if (foe && !lit) f.push(k); if (!foe || !lit) a.push(k); } else if (owns[l] !== owns[r]) b.push(k); }
+  live.border.set(segments(a, P)); live.held.set(segments(b, P)); live.front.set(segments(f, P, false, k => [C[ctrl[arc.l[k] - 1]].hue, C[ctrl[arc.r[k] - 1]].hue]));
   live.chosen.set(segments(selected >= 0 ? edgeOf(i => ctrl[i] === selected) : [], P)); live.picked.set(segments(picked.size ? edgeOf(i => picked.has(i)) : [], P)); ringed();
 }
 function ringed() { // the rim of every pocket
@@ -162,24 +174,24 @@ function ringed() { // the rim of every pocket
 // ================================================================ drawing
 function aim(w: number, h: number, px: number) { const u = camera.uniforms; u.uCam.set([eye.x, eye.y, scale() * px]); u.uView.set([w, h]); u.uPx = px; u.uZoom = eye.z; }
 function drawGlows(r: Renderer) { // first pass, at half size: how close each point is to the lines that shine onto the land
-  const z = eye.z; aim(near.source.pixelWidth, near.source.pixelHeight, near.source.pixelWidth / view.w); fixed.coast[lod || 1].draw(r, 'soft', cl(z * 34, 12, 60), [255, 0, 0], 0, LIGHTEST); live.border.draw(r, 'soft', cl(z * 26, 9, 46), [255, 0, 0], 0, LIGHTEST); live.front.draw(r, 'sides', cl(20 + z * 30, 22, 76), [0, 0, 0], 0, LIGHTEST); live.chosen.draw(r, 'soft', cl(14 + z * 16, 16, 44), [0, 0, 0], 1, LIGHTEST);
+  const z = eye.z; aim(near.source.pixelWidth, near.source.pixelHeight, near.source.pixelWidth / view.w); fixed.coast[lod || 1].draw(r, 'soft', cl(z * 34, 12, 60), [255, 0, 0], 0, LIGHTEST); live.border.draw(r, 'soft', cl(z * 26, 9, 46), [255, 0, 0], 0, LIGHTEST); live.front.draw(r, 'soft', cl(20 + z * 30, 22, 76), [0, 255, 0], 0, LIGHTEST); live.chosen.draw(r, 'soft', cl(14 + z * 16, 16, 44), [0, 0, 0], 1, LIGHTEST);
 }
 function drawLand(r: Renderer) {
   const z = eye.z, l = lod, m = l === 1 ? 1 : 0; aim(canvas.width, canvas.height, view.dpr); detail.uniforms.uDeep = ease(2.6, 7, z) * (opt.mode === 'unrest' ? .4 : 1); encode(r, { geometry: whole, shader: seaShader, state: FLAT, size: 3 });
   for (const o of copies()) { camera.uniforms.uOff = o; runs(LAND[m].T, o, (a, b) => encode(r, { geometry: mesh[m], shader: fillShader, state: SOLID, size: b - a, start: a })); if (l === 2 && fine.n) encode(r, { geometry: slivers, shader: fillShader, state: FLAT, size: fine.n }); }
-  if (z > 3.4) { TOWN.style.uniforms.uAlpha = ease(3.4, 6, z); for (const o of copies()) { camera.uniforms.uOff = o; encode(r, { geometry: TOWN.geometry, shader: TOWN.shader, state: OVER, size: 4, instanceCount: TOWN.n }); } }
-  if (z > 1.1) fixed.inner[l].draw(r, 'tint', 1, [226, 0, 0], ease(1.1, 2, z) * (1 - .5 * ease(8, 20, z))); if (z > .42) fixed.river[l].draw(r, 'line', cl(z * .9, .7, 2.2) + Math.max(0, z - 5) * .1, [30, 66, 112], .85 * ease(.42, .8, z)); if (z > .3) fixed.state[l].draw(r, 'tint', cl(.7 + z * .25, .8, 1.5), [160, 0, 0], ease(.3, .75, z));
-  const relief = opt.mode === 'terrain' ? .9 * ease(.25, .5, z) : .38 * ease(.5, .95, z) * (1 - ease(5, 9, z)); if (relief > 0) { PEAK.style.uniforms.uAlpha = relief; for (const o of copies()) { camera.uniforms.uOff = o; encode(r, { geometry: PEAK.geometry, shader: PEAK.shader, state: OVER, size: 4, instanceCount: PEAK.n }); } }
+  if (z > 3.4) { TOWN.style.uniforms.uAlpha = ease(3.4, 6, z) * (1 - .55 * night); for (const o of copies()) { camera.uniforms.uOff = o; encode(r, { geometry: TOWN.geometry, shader: TOWN.shader, state: OVER, size: 4, instanceCount: TOWN.n }); } }
+  if (z > 1.1) fixed.inner[l].draw(r, 'tint', 1, [226, 0, 0], ease(1.1, 2, z) * (1 - .5 * ease(8, 20, z)) * (1 - .5 * night)); if (z > .42) fixed.river[l].draw(r, 'line', cl(z * .9, .7, 2.2) + Math.max(0, z - 5) * .1, HALO.map((v, k) => lerp([30, 66, 112][k], [14, 32, 42][k], night)) as RGB, .85 * ease(.42, .8, z)); if (z > .3) fixed.state[l].draw(r, 'tint', cl(.7 + z * .25, .8, 1.5), [160, 0, 0], ease(.3, .75, z) * (1 - .5 * night));
+  const relief = opt.mode === 'terrain' ? .9 * ease(.25, .5, z) : .38 * ease(.5, .95, z) * (1 - ease(5, 9, z)) * (1 - .88 * night); if (relief > 0) { PEAK.style.uniforms.uAlpha = relief; for (const o of copies()) { camera.uniforms.uOff = o; encode(r, { geometry: PEAK.geometry, shader: PEAK.shader, state: OVER, size: 4, instanceCount: PEAK.n }); } }
   live.held.draw(r, 'line', 1.2, [6, 8, 14], .6); live.border.draw(r, 'line', cl(1 + z * .7, 1.1, 2.6), [6, 9, 15], .95); fixed.coast[l].draw(r, 'line', cl(.8 + z * .5, .9, 2), [5, 10, 20], .95);
   live.chosen.draw(r, 'line', 2.2, [255, 250, 232]); live.picked.draw(r, 'line', 2.6, [255, 214, 90]); const w = cl(z, .5, 1.3); live.front.draw(r, 'line', 7.4 * w, [6, 8, 13]); live.front.draw(r, 'duel', 5 * w, [0, 0, 0]); live.front.draw(r, 'line', 1.5 * w, [255, 246, 222]); live.pocket.draw(r, 'line', 5, [30, 18, 2], .75); live.pocket.draw(r, 'line', 2.8, [255, 197, 58]);
 }
 const names = new Sprites(), towns = new Sprites(), war = new Sprites(), arrows = new Arrows(), top = new Sprites(); const show = (r: Renderer, d: Drawable, flat = false) => { if (d.count) encode(r, flat ? { ...d, size: d.count } : { ...d, size: 4, instanceCount: d.count }); };
-const glows = new Container(), stage = new Container(); glows.addChild(new RenderContainer({ render: drawGlows })); stage.addChild(new RenderContainer({ render: drawLand }), new RenderContainer({ render: r => { show(r, names.ready()); show(r, arrows.ready(), true); show(r, towns.ready()); show(r, war.ready()); show(r, top.ready()); if (blast.burning()) blast.draw(r as WebGLRenderer, performance.now()); } }));
+const glows = new Container(), stage = new Container(); glows.addChild(new RenderContainer({ render: drawGlows })); stage.addChild(new RenderContainer({ render: drawLand }), new RenderContainer({ render: r => { show(r, names.ready()); show(r, arrows.ready(), true); show(r, towns.ready()); show(r, war.ready()); show(r, top.ready()); if (first) blast.warm(r as WebGLRenderer); if (blast.burning()) blast.draw(r as WebGLRenderer, performance.now()); } }));
 
 export const canvas = document.createElement('canvas'), renderer = new WebGLRenderer();
 /** Put the map into an element of the page. */
 export async function mount(host: HTMLElement) {
-  canvas.tabIndex = 0; canvas.setAttribute('aria-label', 'World map'); await renderer.init({ canvas, width: 8, height: 8, antialias: false, backgroundColor: SEA[0] << 16 | SEA[1] << 8 | SEA[2], preference: 'webgl', powerPreference: 'high-performance', clearBeforeRender: true } as Parameters<typeof renderer.init>[0]); host.append(canvas);
+  canvas.tabIndex = 0; canvas.setAttribute('aria-label', 'World map'); await renderer.init({ canvas, width: 8, height: 8, antialias: true, backgroundColor: SEA[0] << 16 | SEA[1] << 8 | SEA[2], preference: 'webgl', powerPreference: 'high-performance', clearBeforeRender: true } as Parameters<typeof renderer.init>[0]); host.append(canvas);
   const fitView = () => { const b = host.getBoundingClientRect(); cam.resize(b.width, b.height); renderer.resize(view.w, view.h, view.dpr); const old = near; near = RenderTexture.create({ width: Math.max(4, Math.round(canvas.width / 2)), height: Math.max(4, Math.round(canvas.height / 2)), scaleMode: 'linear' }); fillShader.resources.uNear = seaShader.resources.uNear = near.source; old.destroy(true); redraw(); }; new ResizeObserver(fitView).observe(host); fitView();
   warmUp(); document.fonts?.load('700 44px "Archivo"', 'AZ').then(f => { if (f.length) document.fonts.load('900 44px "Archivo"', 'AZ').then(() => { warmUp(); refit(); stale = null; namesDue = 1; redraw(); }); }, () => {});
 }
@@ -194,13 +206,15 @@ export function hover(cell: number) { const p = cell < 0 ? -1 : cellProv[cell] *
 export function mark(cells: Iterable<number>) { picked = new Set(cells); colourDirty = borderDirty = true; dirty = true; }
 export const pick = (sx: number, sy: number) => cellAt(...cam.toMap(sx, sy));
 /** A new world: forget how the old one was named and held. Its colours glide over. */
-export function reset() { stale = null; was.fill(-1); namesDue = 1; warTick = -1; redraw(); }
+export function reset() { blast.clear(); stale = null; was.fill(-1); namesDue = 1; warTick = -1; redraw(); }
 /** Milliseconds spent on the last frames, averaged. */
-export let cost = 0;
+export let cost = 0; const EPOCH = performance.now() / 1000;
 export function frame(t: number) {
-  const dt = Math.min(100, t - last || 16), t0 = performance.now(); last = t; cam.step(t, dt); const changed = G.changed;
+  const dt = Math.min(100, t - last || 16), t0 = performance.now(); last = t; cam.step(t, dt); const changed = G.changed, now = t0 / 1000 - EPOCH; if (dark() !== lit) { lit = !lit; pace = 300; if (!lit && !G.wars.length && !calm.matches) dip = t; line.still(); colourDirty = borderDirty = true; }
+  if (lit && !calm.matches && !changed.includes(-1)) { if (changed.length) line.fall(changed, now, shade, dab); if (beat.n !== beaten && t - waved > 235) { beaten = beat.n; waved = t; line.wave(now, shade); } } else if (changed.length) line.still(); line.settle(now, dab);
+  const u = detail.uniforms, glow = calm.matches ? +lit : cl(night + (lit ? dt : -dt) / 900, 0, 1); if (glow !== night) dirty = true; night = glow; u.uWar = ease(0, 1, night); u.uDip = t - dip < 700 ? .92 * Math.sin(Math.PI * cl((t - dip) / 700, 0, 1)) ** 2 : 0; u.uNow = now; if (u.uDip) dirty = true;
   if (changed.length || G.dirty) {
-    const all = changed.includes(-1) || changed.length > 4000; if (!all) for (const i of changed) if (was[i] !== ctrl[i]) stale?.add(was[i]).add(ctrl[i]); if (all) stale = null; for (let i = 0; i < N; i++) was[i] = ctrl[i]; recolour(all || first ? null : changed); G.changed = []; if (changed.length) { borderDirty = true; namesDue ||= t + (first ? 0 : 450); } if (G.dirty) { flyFlags(C); G.dirty = false; borderDirty = true; } colourDirty = false; dirty = layoutDue = true;
+    const all = changed.includes(-1) || changed.length > 4000; if (!all) for (const i of changed) if (was[i] !== ctrl[i]) stale?.add(was[i]).add(ctrl[i]); if (all) stale = null; for (let i = 0; i < N; i++) was[i] = ctrl[i]; recolour(all || first || lit ? null : changed); G.changed = []; if (changed.length) { borderDirty = true; namesDue ||= t + (first ? 0 : 450); } if (G.dirty) { flyFlags(C); G.dirty = false; borderDirty = true; } colourDirty = false; dirty = layoutDue = true;
   } else if (colourDirty || opt.mode === 'unrest' && heatDay !== G.day || G.nukes.length && Math.abs(G.day - heatDay) > 5) { heatDay = G.day; recolour(null); colourDirty = false; dirty = true; }
   const level = eye.z < .55 ? 1 : eye.z > CLOSE ? 2 : 0; if (level !== lod) { lod = level; borderDirty = true; } if (lod === 2 && closeUp()) borderDirty = true;
   if (borderDirty) { reborder(); measure(); borderDirty = false; dirty = true; } else if (G.wars.length && warTick !== G.day) { warTick = G.day; ringed(); measure(); }
@@ -208,7 +222,7 @@ export function frame(t: number) {
   if (painting) { blend(dt); dirty = true; } const moved = seen !== cam.stamp; seen = cam.stamp; const run = !deal && (G.wars.length > 0 || lively()) || blast.burning();
   if (!(dirty || moved || run || sketch.pts.length || labelsBusy())) return; const off = Math.abs(Math.log(eye.z / (laid.z || 1e-9))) > .05 || Math.hypot(eye.x - laid.x, eye.y - laid.y) * scale() > 50;
   if (layoutDue && t - laid.t > 90 || off && t - laid.t > 130 || moved === false && off) { layout(selected); laid = { x: eye.x, y: eye.y, z: eye.z, t }; layoutDue = false; }
-  blast.step(performance.now()); names.clear(); towns.clear(); if (opt.names) drawNames(names, opt.mode === 'terrain', dt); drawCities(towns, dt, selected, opt.names); war.clear(); arrows.clear(); top.clear(); if (deal) counters.length = 0; else { drawWar({ arrows, war, top }, dt, opt.units, sketch); drawEffects(top, t); }
+  blast.step(performance.now()); names.clear(); towns.clear(); if (opt.names) drawNames(names, opt.mode === 'terrain', dt, night); drawCities(towns, dt, selected, opt.names, night); war.clear(); arrows.clear(); top.clear(); if (deal) counters.length = 0; else { drawWar({ arrows, war, top }, dt, opt.units, sketch, night); drawEffects(top, t); blast.trails(top, performance.now()); }
   prepare(view.w, view.h, view.dpr); renderer.render({ container: glows, target: near, clear: true, clearColor: [0, 0, 0, 0] }); renderer.render({ container: stage }); dirty = first = false; cost = lerp(cost, performance.now() - t0, .1);
 }
 export { Q };

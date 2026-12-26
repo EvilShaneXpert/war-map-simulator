@@ -1,5 +1,5 @@
 // Puts one day of history together: which countries exist, what they own, how strong they are, who is allied and who is at war.
-import { M, N, area as km2, cityCell, cityNamed, cities, cl, homeOf, latDeg, nbs, terr } from './geo.ts';
+import { M, N, area as km2, cityCell, cityNamed, cities, cl, homeOf, latDeg, nbs, terr } from '../engine/geo.ts';
 import { area, bordersOn, day, type Test } from './history.ts';
 import * as T from './nations.ts';
 import type { Ideology } from './nations.ts';

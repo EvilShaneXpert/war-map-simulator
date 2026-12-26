@@ -1,13 +1,13 @@
 // Mouse, touch and keys on the map.
-import { cl, provName } from './geo.ts';
-import { C, ctrl, nm, owner } from './state.ts';
-import { stake } from './treaty.ts';
-import * as camera from './camera.ts';
-import * as map from './map.ts';
-import { flagUrl } from './flags.ts';
-import { rgb } from './sprites.ts';
-import { mean } from './politics.ts';
-import { WIDE, bump, click, endCard, hold, openTravel, paint, pickStates, promise, set, setClean, setSpeed, setTool, stateOf, strike, toggle, ui, undo, type Tool } from './store.ts';
+import { cl, provName } from './engine/geo.ts';
+import { C, ctrl, nm, owner } from './engine/state.ts';
+import { stake } from './engine/TreatySystem.ts';
+import * as camera from './engine/camera.ts';
+import * as map from './engine/MapRenderer.ts';
+import { flagUrl } from './engine/flags.ts';
+import { edge } from './engine/camps.ts';
+import { mean } from './engine/politics.ts';
+import { WIDE, bump, click, endCard, hold, openTravel, paint, pickStates, promise, set, setClean, setMode, setSpeed, setTool, stateOf, strike, toggle, ui, undo, type Tool } from './store.ts';
 
 export const KEYS: Partial<Record<Tool, string>> = { select: 'V', attack: 'A', line: 'D', war: 'W', ally: 'L', give: 'X', riot: 'R', found: 'C', nuke: 'N' };
 const DRAWS = new Set<Tool>(['attack', 'line', 'give', 'found']);
@@ -27,7 +27,7 @@ export function listen(tip: HTMLElement, ring: HTMLElement) {
   el.onpointerdown = e => {
     el.setPointerCapture(e.pointerId); const p = spot(e); fingers.set(e.pointerId, p); tip.hidden = true; if (fingers.size === 2) { act = 'pinch'; pinch = two(); drop(); return; } if (fingers.size > 2) return; moved = 0; swipe = { x: 0, y: 0, t: performance.now() }; if (ui.menu) set({ menu: false });
     const cell = map.pick(...p); if (e.button || ui.clean || ui.travel || (ui.table ? cell < 0 || !stake(ui.table, cell) : !DRAWS.has(ui.tool) || ui.tool === 'give' && ui.from < 0 && cell < 0)) { act = 'pan'; el.classList.add('held'); camera.release(0, 0); return; }
-    act = 'draw'; from = camera.toMap(...p); fresh = true; if (ui.table) { promise(from, from, true); return; } if (ui.tool === 'attack' || ui.tool === 'line') { const c = cell >= 0 ? ctrl[cell] : -1; Object.assign(map.sketch, { kind: ui.tool === 'attack' ? 'arrow' : 'line', pts: [from], ink: c >= 0 && map.sideMark(c) === 2 ? [52, 116, 220] : rgb('#d63028') }); } else if (ui.tool === 'give') { circle(e); ink = ui.from >= 0 ? ui.from : ctrl[cell]; if (ui.from >= 0 && paint(ink, from, from, true)) fresh = false; } else { on = cell < 0 || !ui.chosen.has(cell); if (cell >= 0) pickStates([cell], on); }
+    act = 'draw'; from = camera.toMap(...p); fresh = true; if (ui.table) { promise(from, from, true); return; } if (ui.tool === 'attack' || ui.tool === 'line') { const c = cell >= 0 ? ctrl[cell] : -1; Object.assign(map.sketch, { kind: ui.tool === 'attack' ? 'arrow' : 'line', pts: [from], ink: edge(Math.max(0, c)) }); } else if (ui.tool === 'give') { circle(e); ink = ui.from >= 0 ? ui.from : ctrl[cell]; if (ui.from >= 0 && paint(ink, from, from, true)) fresh = false; } else { on = cell < 0 || !ui.chosen.has(cell); if (cell >= 0) pickStates([cell], on); }
   };
   el.onpointermove = e => {
     const p = spot(e), q = fingers.get(e.pointerId); wake(); if (!q) { if (e.pointerType === 'mouse') hover(p, e); return; } fingers.set(e.pointerId, p); if (act === 'pinch' && fingers.size === 2) { const n = two(); camera.pan(n.x - pinch.x, n.y - pinch.y); camera.zoomAt(n.x, n.y, n.d / pinch.d, true); pinch = n; return; }
@@ -49,7 +49,7 @@ export function listen(tip: HTMLElement, ring: HTMLElement) {
     if (typing || ui.dialog || !ui.loaded) return; if (ui.table && k !== 'z') return; if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); if (!ui.travel) undo(); return; } if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (at === el) { const d = ({ arrowleft: [90, 0], arrowright: [-90, 0], arrowup: [0, 90], arrowdown: [0, -90] } as Record<string, [number, number]>)[k]; if (d) { e.preventDefault(); return camera.pan(...d); } if (k === '+' || k === '=' || k === '-') return camera.zoomAt(camera.view.w / 2, camera.view.h / 2, k === '-' ? 1 / 1.35 : 1.35); if (k === 'enter' && !ui.travel) return click(map.pick(camera.view.w / 2, camera.view.h / 2)); }
     if (ui.travel) return; if (ui.card) { e.preventDefault(); return endCard(); } if (k === ' ') { if (at.tagName !== 'BUTTON' && at.tagName !== 'INPUT') { e.preventDefault(); toggle(); } return; }
-    if ('1250'.includes(k)) return setSpeed(+k || 10); if (k === 'h') return setClean(!ui.clean); if (ui.clean) return; if (k === 't') return openTravel(); if (k === 'm') { const L: map.Mode[] = ['political', 'unrest', 'terrain']; map.set({ mode: L[(L.indexOf(map.opt.mode) + 1) % 3] }); return bump(); }
+    if ('1250'.includes(k)) return setSpeed(+k || 10); if (k === 'h') return setClean(!ui.clean); if (ui.clean) return; if (k === 't') return openTravel(); if (k === 'm') { const L: map.Mode[] = ['war', 'political', 'unrest', 'terrain']; return setMode(L[(L.indexOf(map.opt.mode) + 1) % 4]); }
     for (const [t, key] of Object.entries(KEYS)) if (key.toLowerCase() === k) { if (t === 'war' && ui.country >= 0) setTool('war', ui.country); else setTool(t as Tool); }
   });
 }

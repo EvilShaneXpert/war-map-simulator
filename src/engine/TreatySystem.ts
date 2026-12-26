@@ -14,17 +14,17 @@ export const takers = (d: Draft) => (d.lost < 0 ? [...d.w.a, ...d.w.b] : d.lost 
 /** Whose fate is decided: the beaten side, or everyone who has lost land. */
 export function beaten(d: Draft) { const all = d.lost < 0 ? [...d.w.a, ...d.w.b] : d.lost ? d.w.b : d.w.a, lead = d.w.lead, lose = new Set<number>(); for (let i = 0; i < N; i++) if (owner[i] !== ctrl[i]) lose.add(owner[i]); return all.filter(c => C[c].alive && (d.lost >= 0 || lose.has(c) || lead.includes(c))).sort((a, b) => +lead.includes(b) - +lead.includes(a) || C[b].pop - C[a].pop); }
 export const remember = (d: Draft) => { d.past.push({ to: d.to.slice(), lords: new Map(d.lords), bare: new Set(d.bare) }); if (d.past.length > 40) d.past.shift(); }, undo = (d: Draft) => { const p = d.past.pop(); if (p) Object.assign(d, p); return !!p; };
-/** Is this cell on the table? */
-export const stake = (d: Draft, i: number) => d.in.has(owner[i]) || d.in.has(ctrl[i]);
+/** Is this cell on the table? Land that two countries contest in another war is not. */
+export const stake = (d: Draft, i: number) => { const o = owner[i], h = ctrl[i], a = d.in.has(o), b = d.in.has(h); return a && b || (a || b) && !G.wars.some(w => w !== d.w && sideOf(w, o) >= 0 && sideOf(w, h) === 1 - sideOf(w, o)); };
 /** The country a cell would go to if it was promised to this taker. */
 export const target = (i: number, who: number) => { const o = owner[i]; return who === BACK ? o : who === FREE ? core[i] >= 0 && core[i] !== o ? core[i] : owner0[i] : who; };
 /** Promise cells to a taker. Returns how many changed. */
 export function assign(d: Draft, cells: Iterable<number>, who: number) { let n = 0; for (const i of cells) if (stake(d, i)) { const to = target(i, who); if (d.to[i] !== to) { d.to[i] = to; n++; } } return n; }
 export type Fate = 'open' | 'free' | 'puppet' | 'annex' | 'split';
-const land = (c: number) => { const L: number[] = []; for (let i = 0; i < N; i++) if (owner[i] === c) L.push(i); return L; };
+const land = (d: Draft, c: number) => { const L: number[] = []; for (let i = 0; i < N; i++) if (owner[i] === c && stake(d, i)) L.push(i); return L; };
 /** Decide about a whole country at once. */
-export function fate(d: Draft, c: number, what: Fate, by = OPEN) { d.lords.delete(c); if (what === 'puppet') d.lords.set(c, by); else if (what === 'free' && C[c].lord >= 0) d.lords.set(c, -1); assign(d, land(c), what === 'open' ? OPEN : what === 'annex' ? by : what === 'split' ? FREE : BACK); }
-export function fateOf(d: Draft, c: number, by = OPEN): Fate | '' { const L = land(c), all = (who: number) => L.every(i => d.to[i] === target(i, who)); return all(OPEN) ? 'open' : all(BACK) ? (d.lords.get(c) ?? C[c].lord) >= 0 ? 'puppet' : 'free' : all(FREE) ? 'split' : by >= 0 && all(by) ? 'annex' : ''; }
+export function fate(d: Draft, c: number, what: Fate, by = OPEN) { d.lords.delete(c); if (what === 'puppet') d.lords.set(c, by); else if (what === 'free' && C[c].lord >= 0) d.lords.set(c, -1); assign(d, land(d, c), what === 'open' ? OPEN : what === 'annex' ? by : what === 'split' ? FREE : BACK); }
+export function fateOf(d: Draft, c: number, by = OPEN): Fate | '' { const L = land(d, c), all = (who: number) => L.every(i => d.to[i] === target(i, who)); return all(OPEN) ? 'open' : all(BACK) ? (d.lords.get(c) ?? C[c].lord) >= 0 ? 'puppet' : 'free' : all(FREE) ? 'split' : by >= 0 && all(by) ? 'annex' : ''; }
 /** A nation that does not exist yet takes a seat at the table. Returns its number, or -1 when the map is full. */
 export function invite(d: Draft, o: Founding) { const c = slot(d.fresh); if (c >= 0) { style(c, o); d.fresh.push(c); G.dirty = true; } return c; }
 /** Where a cell ends up, or -1 if nothing about it changes: undecided land stays with whoever holds it, and allies return what they only looked after. */

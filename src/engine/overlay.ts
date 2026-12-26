@@ -1,14 +1,16 @@
 // The war on the map: theatre totals, unit counters, arrows, landings, battles, pockets, unrest, and short captions when something big happens.
 import { arc, cities, cityOf, cl, cx, cy, dxw, nbs, place } from './geo.ts';
-import { C, G, at, capOf, ctrl, isF, isH, nm, onNews, rad, sideOf, type Unit } from './state.ts';
+import { C, G, at, capOf, ctrl, isF, isH, nm, onNews, rad, type Unit } from './state.ts';
+import { HUES } from './camps.ts';
 import { strength } from './war.ts';
 import { calm, cam, ease, lerp, scale, toScreen, unroll, view, visible } from './camera.ts';
 import { FULL, cellArcs, landArcs } from './shapes.ts';
 import { Arrows, Sprites, ink, wide, type Icon, type RGB } from './sprites.ts';
 import { block, clash, counters, freshBoxes, seatId, spot } from './labels.ts';
 
-const RED: RGB = [226, 66, 54], BLUE: RGB = [74, 140, 240], WHITE = ink('#fff'), DARK = ink('#070a10', .92), fmt = (n: number) => Math.round(n).toLocaleString('en-US'), brief = (n: number) => n >= 999500 ? (n / 1e6).toFixed(1) + 'M' : n >= 9950 ? Math.round(n / 1000) + 'K' : n >= 1000 ? (n / 1000).toFixed(1) + 'K' : fmt(n);
-const sideFor = (c: number) => { const w = G.wars.find(w => sideOf(w, c) >= 0); return w && sideOf(w, c) ? 1 : 0; }, total = (us: Unit[]) => us.reduce((s, u) => s + u.men, 0);
+const WHITE = ink('#fff'), DARK = ink('#070a10', .92), fmt = (n: number) => Math.round(n).toLocaleString('en-US'), brief = (n: number) => n >= 999500 ? (n / 1e6).toFixed(1) + 'M' : n >= 9950 ? Math.round(n / 1000) + 'K' : n >= 1000 ? (n / 1000).toFixed(1) + 'K' : fmt(n);
+/** The war colour of a country, as a place in HUES. */
+const sideFor = (c: number) => Math.max(0, C[c].hue), total = (us: Unit[]) => us.reduce((s, u) => s + u.men, 0);
 /** The country with the most troops among these divisions. */
 const chief = (us: Unit[]) => { const n = new Map<number, number>(); let best = us[0].c; for (const u of us) n.set(u.c, (n.get(u.c) || 0) + u.men); for (const [c, m] of n) if (m > n.get(best)!) best = c; return best; };
 /** Counted up whenever the game has finished a step. */
@@ -75,20 +77,20 @@ function group(lod: number, k: number) { // k: the scale it is laid out for, a l
     if (best) Object.assign(best, q, { on: true }); else chips.push({ ...q, side, lod, x: q.to[0], y: q.to[1], nx: q.to[2], ny: q.to[3], a: 0, on: true });
   }
 }
-const SIGN: Icon[] = ['infantry', 'armour', 'artillery'], KIND = ['Infantry', 'Armoured', 'Artillery'], nth = (n: number) => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'), good = (o: number): RGB => o > .6 ? [122, 200, 120] : o > .3 ? [240, 190, 80] : [236, 90, 70];
+const SIGN: Icon[] = ['infantry', 'armour', 'artillery', 'mechanised'], KIND = ['Infantry', 'Armoured', 'Artillery', 'Mechanised'], nth = (n: number) => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'), good = (o: number): RGB => o > .6 ? [122, 200, 120] : o > .3 ? [240, 190, 80] : [236, 90, 70];
 function face(S: Sprites, q: Chip, x: number, y: number, a: number) {
-  const [w, h] = SIZE[q.lod], { us } = q, n = us.length, men = total(us), c = chief(us), hot = us.some(u => u.tgt >= 0), org = cl(us.reduce((s, u) => s + u.org, 0) / n, 0, 1), edge = q.side ? BLUE : RED, l = x - w / 2, white = ink('#fff', a), grey = ink('#a9b4c0', a), top = [0, 0, 0]; for (const u of us) top[u.k]++; const k = top.indexOf(Math.max(...top));
+  const [w, h] = SIZE[q.lod], { us } = q, n = us.length, men = total(us), c = chief(us), hot = us.some(u => u.tgt >= 0), org = cl(us.reduce((s, u) => s + u.org, 0) / n, 0, 1), edge = HUES[q.side].edge, l = x - w / 2, white = ink('#fff', a), grey = ink('#a9b4c0', a), top = [0, 0, 0, 0]; for (const u of us) top[u.k]++; const k = top.indexOf(Math.max(...top));
   const bar = (bx: number, by: number, bw: number, bh: number, v: number, c: RGB) => { S.box(bx + bw / 2, by, bw, bh, bh / 2, ink('#33404f', a)); if (v * bw > 1) S.box(bx + v * bw / 2, by, v * bw, bh, bh / 2, ink(c, a)); };
   if (hot) S.glow(x, y, w * .68, ink('#ffab2e', .5 * a), 1.7); if (n > 1) S.box(x + 2.5, y - 2.5, w, h, 4, ink('#0c1119', .95 * a), ink(edge, .6 * a), 1); S.box(x, y, w, h, 4, ink('#0f151e', .96 * a), ink(hot ? [255, 184, 64] : edge, a), 1.4);
   if (!q.lod) { S.flag(c, l + 13.5, y - 1.2, 17, 12.75, { round: 1.5, alpha: a }); S.text(brief(men), l + 44, y - 1, Math.min(12.5, 33 / wide(brief(men), 'bold')), white, { face: 'bold' }); bar(l + 5, y + h / 2 - 3.4, w - 10, 2, org, good(org)); return; }
   if (q.lod === 1) { S.flag(c, l + 15, y - 2, 20, 15, { round: 1.5, alpha: a }); S.icon(SIGN[k], l + 39.5, y - 2, 21, ink('#e9edf2', a)); S.text(fmt(men), l + 85, y - 1.6, Math.min(14, 57 / wide(fmt(men), 'bold')), white, { face: 'bold' }); bar(l + 6, y + h / 2 - 4.6, w - 12, 2.6, org, good(org)); if (n > 1) { const t = '×' + n, tw = wide(t, 'bold') * 10.5 + 9; S.box(x + w / 2 - tw / 2 + 5, y - h / 2 - 1, tw, 14, 7, ink(edge, a), ink('#0c1119', a), 1); S.text(t, x + w / 2 - tw / 2 + 5, y - h / 2 - 1, 10.5, white, { face: 'bold' }); } return; }
   const might = Math.round(us.reduce((s, u) => s + strength(u), 0) * 100), t = y - h / 2, row = (dy: number, name: string, v: number, said: string, c: RGB) => { S.text(name, l + 10, t + dy, 11.5, grey, { align: -1 }); bar(l + 90, t + dy, 66, 5, v, c); S.text(said, l + w - 10, t + dy, 11.5, white, { face: 'bold', align: 1 }); };
-  S.flag(c, l + 21, t + 16, 22, 16.5, { round: 2, alpha: a }); S.text(n > 1 ? `${n} ${C[c].adj} divisions` : `${nth(us[0].n)} ${KIND[k]} Division`, l + 38, t + 16, 12.5, white, { face: 'bold', align: -1 });
-  let p = l + 21; for (const j of n > 1 ? [0, 1, 2].filter(j => top[j]) : [k]) { S.icon(SIGN[j], p, t + 37, 22, ink('#e9edf2', a)); p += 28; } S.text(fmt(men) + ' troops', p - 11, t + 37, 14, white, { face: 'bold', align: -1 }); row(57, 'Organisation', org, Math.round(org * 100) + '%', good(org)); row(74, 'Strength', cl(might / (150 * n), 0, 1), fmt(might), [150, 178, 214]);
+  S.flag(c, l + 21, t + 16, 22, 16.5, { round: 2, alpha: a }); const title = n > 1 ? `${n} ${C[c].adj} divisions` : `${nth(us[0].n)} ${KIND[k]} Division`; S.text(title, l + 38, t + 16, Math.min(12.5, (w - 46) / wide(title, 'bold')), white, { face: 'bold', align: -1 });
+  const has = [0, 3, 1, 2].filter(j => n > 1 ? top[j] : j === k), gap = has.length > 3 ? 24 : 28, said = fmt(men) + ' troops'; has.forEach((j, i) => S.icon(SIGN[j], l + 21 + i * gap, t + 37, gap - 6, ink('#e9edf2', a))); const from = 10 + has.length * gap; S.text(said, l + from, t + 37, Math.min(14, (w - 8 - from) / wide(said, 'bold')), white, { face: 'bold', align: -1 }); row(57, 'Organisation', org, Math.round(org * 100) + '%', good(org)); row(74, 'Strength', cl(might / (150 * n), 0, 1), fmt(might), [150, 178, 214]);
 }
 /** Which numbers fit the zoom. They switch over in a moment, so none of them stays half transparent on the map. */
 const shown = { front: 0, rear: 0, totals: 0 };
-function switchOver(dt: number) { const z = cam.z, to = { front: z > .7, rear: z > 1.6, totals: z < 2.55 }; for (const k of ['front', 'rear', 'totals'] as const) shown[k] = cl(shown[k] + (to[k] ? dt : -dt) / 200, 0, 1); }
+function switchOver(dt: number, night: number) { const z = cam.z, to = { front: z > (night > .5 ? 1.75 : .7), rear: z > 1.75, totals: z < 2.55 }; for (const k of ['front', 'rear', 'totals'] as const) shown[k] = cl(shown[k] + (to[k] ? dt : -dt) / 200, 0, 1); }
 function drawUnits(S: Sprites, dt: number) {
   const z = cam.z, lod = z < 2.7 ? 0 : z < 9 ? 1 : 2, k = 2 ** (Math.floor(Math.log2(scale()) * 3) / 3), t = performance.now(), fresh = laid.units !== G.units && beat.n === laid.beat || laid.n !== G.units.length && beat.n === laid.beat; // orders given while the game is paused show at once
   if (lod !== laid.lod || k !== laid.k || fresh || Math.hypot(cam.x - laid.x, cam.y - laid.y) * scale() > 120 || beat.n !== laid.beat && t - laid.t > 260) { group(lod, k); laid = { t, beat: beat.n, k, lod, units: G.units, n: G.units.length, x: cam.x, y: cam.y }; }
@@ -107,21 +109,21 @@ function drawTheatres(S: Sprites, dt: number, units: boolean) {
     if (s.r * k < 26 || put.length > 13) continue; s.said += (s.men - s.said) * Math.min(1, dt / 500); const text = fmt(s.said), w = wide(text, 'bold') * em + 24 + em * 1.5, ax = Math.abs(s.nx), ay = Math.abs(s.ny), deep = ax * w / 2 + ay * h / 2 + 12 + (units ? shown.front * (ax * SIZE[0][0] + ay * SIZE[0][1] + 10) : 0), hits = (x: number, y: number) => put.some(q => Math.abs(q[0] - x) < (q[2] + w) / 2 + 4 && Math.abs(q[1] - y) < h + 4);
     const [bx, by] = toScreen(s.x, s.y); let to: [number, number] | null = null; for (const o of [s.o, 0, 24, 48, 76]) { const x = bx + s.nx * (deep + o), y = by + s.ny * (deep + o); if (!hits(x, y) && !clash(x - w / 2, y - h / 2, w, h)) { to = [x, y]; s.o = o; break; } } if (!to) { const x = bx + s.nx * deep, y = by + s.ny * deep; if (!hits(x, y)) to = [x, y]; }
     s.a = cl(s.a + (to ? dt : -dt) / 220, 0, 1); const dx = to ? to[0] - bx : 0, dy = to ? to[1] - by : 0; if (!s.at) { if (!to) continue; s.at = [s.x, s.y, dx, dy]; } else { s.at[0] += dxw(s.x - s.at[0]) * rate; s.at[1] += (s.y - s.at[1]) * rate; if (to) { s.at[2] += (dx - s.at[2]) * rate; s.at[3] += (dy - s.at[3]) * rate; } } if (s.a <= 0) continue;
-    const [mx, my] = toScreen(s.at[0], s.at[1]), x = mx + s.at[2], y = my + s.at[3], a = s.a * fade, l = x - w / 2, edge = s.side ? BLUE : RED; if (to) put.push([x, y, w]); if (x < -w || x > view.w + w || y < -h || y > view.h + h) continue; S.glow(x, y, w * .66, ink('#05080d', .28 * a), 1.4); S.box(x, y, w, h, 5, ink('#0f151e', .95 * a), ink(edge, a), 1.8); S.flag(s.c, l + 9 + em * .65, y, em * 1.3, em * .975, { round: 2, alpha: a }); S.text(text, l + 16 + em * 1.3, y + .5, em, ink('#fff', a), { face: 'bold', align: -1 });
+    const [mx, my] = toScreen(s.at[0], s.at[1]), x = mx + s.at[2], y = my + s.at[3], a = s.a * fade, l = x - w / 2, edge = HUES[s.side].edge; if (to) put.push([x, y, w]); if (x < -w || x > view.w + w || y < -h || y > view.h + h) continue; S.glow(x, y, w * .66, ink('#05080d', .28 * a), 1.4); S.box(x, y, w, h, 5, ink('#0f151e', .95 * a), ink(edge, a), 1.8); S.flag(s.c, l + 9 + em * .65, y, em * 1.3, em * .975, { round: 2, alpha: a }); S.text(text, l + 16 + em * 1.3, y + .5, em, ink('#fff', a), { face: 'bold', align: -1 });
   }
 }
 
 // ================================================================ operations
 const born = new WeakMap<object, number>(), age = (o: object) => { let t = born.get(o); if (t === undefined) born.set(o, t = performance.now()); return performance.now() - t; };
-function arrow(A: Arrows, S: Sprites, P: [number, number][], half: number, c: RGB, name: string, user: boolean, grow = 1) {
-  const m = A.add(P, half, c, { grow, line: ink('#fff', user ? .95 : .5), rim: user ? 1.7 : 1 }); if (!m || !name || m.half < 5) return; const em = cl(m.half * 1.25, 9, 13), w = wide(name) * em; if (m.full < w + 50 || clash(m.x - w / 2, m.y - 9, w, 18)) return; S.text(name, m.x, m.y, em, WHITE, { angle: m.angle, line: ink('#1a0505', .6), rim: 1.4, soft: 1 });
+function arrow(A: Arrows, S: Sprites, P: [number, number][], half: number, c: RGB, name: string, user: boolean, grow = 1, see = 1) {
+  const m = A.add(P, half, c, { grow, see, line: ink('#fff', user ? .95 : .5 * see), rim: user ? 1.7 : 1 }); if (!m || !name || m.half < 5) return; const em = cl(m.half * 1.25, 9, 13), w = wide(name) * em; if (m.full < w + 50 || clash(m.x - w / 2, m.y - 9, w, 18)) return; S.text(name, m.x, m.y, em, WHITE, { angle: m.angle, line: ink('#1a0505', .6), rim: 1.4, soft: 1 });
 }
 /** A way from cell to cell, drawn out into one sweep. */
 function sweep(L: [number, number][], n: number) { while (n--) L = L.map((p, i) => i && i < L.length - 1 ? [p[0] + (dxw(L[i - 1][0] - p[0]) + dxw(L[i + 1][0] - p[0])) / 4, (L[i - 1][1] + 2 * p[1] + L[i + 1][1]) / 4] : p); return L; }
-function drawOps(A: Arrows, S: Sprites) {
+function drawOps(A: Arrows, S: Sprites, night: number) {
   for (const o of G.ops) {
-    const c = sideFor(o.c) ? BLUE : RED, name = o.name.replace(/^Operation /, ''), grow = calm.matches ? 1 : ease(0, 900, age(o));
-    if (o.kind === 'arrow') { const all = [o.base, ...o.path], P = unroll(sweep(all.slice(Math.max(0, o.k - 2)).map((i): [number, number] => [cx[i], cy[i]]), 5)); if (visible(P)) arrow(A, S, P, cl((4.8 + Math.sqrt(o.path.length) * .85) * cl(cam.z, .55, 1.5), 3.5, 12), c, name, o.user, grow); }
+    const c = HUES[sideFor(o.c)].edge, name = o.name.replace(/^Operation /, ''), see = o.user ? 1 : 1 - .5 * night, grow = calm.matches ? 1 : ease(0, 900, age(o));
+    if (o.kind === 'arrow') { const all = [o.base, ...o.path], P = unroll(sweep(all.slice(Math.max(0, o.k - 2)).map((i): [number, number] => [cx[i], cy[i]]), 5)); if (visible(P)) arrow(A, S, P, cl((4.8 + Math.sqrt(o.path.length) * .85) * cl(cam.z, .55, 1.5), 3.5, 12) * (.5 + .5 * see), c, name, o.user, grow, see); }
     else if (o.kind === 'naval' && !o.quiet) { // the crossing as one sweeping arrow, with the fleet on its way along it
       const P = unroll(sweep(o.pts, 6)); if (!visible(P)) continue; arrow(A, S, P, cl(5.5 * cl(cam.z, .6, 1.6), 3.5, 8), c, name, o.user, grow);
       const D = [0]; for (let i = 1; i < P.length; i++) D.push(D[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1])); const d = o.prog * D[D.length - 1]; let i = 1; while (i < D.length - 1 && D[i] < d) i++; const t = (d - D[i - 1]) / (D[i] - D[i - 1] || 1), men = brief(G.units.reduce((s, u) => s + (u.op === o.id ? u.men : 0), 0)), w = 56 + wide(men, 'bold') * 12.5, x = lerp(P[i - 1][0], P[i][0], t), y = lerp(P[i - 1][1], P[i][1], t);
@@ -133,10 +135,10 @@ function drawOps(A: Arrows, S: Sprites) {
 // ================================================================ battles, pockets, unrest
 /** The middle of the border between two cells, or of the water between them. */
 function between(i: number, j: number): [number, number] { for (let q = cellArcs.at[i]; q < cellArcs.at[i + 1]; q++) { const a = cellArcs.list[q] >> 1; if (arc.l[a] - 1 === j || arc.r[a] - 1 === j) { const p = FULL.start[a] + FULL.start[a + 1] - 1 >> 1; return [FULL.P[2 * p], FULL.P[2 * p + 1]]; } } return [cx[i] + dxw(cx[j] - cx[i]) / 2, (cy[i] + cy[j]) / 2]; }
-function drawBattles(S: Sprites) {
+function drawBattles(S: Sprites, few: boolean) {
   const L: [number, [number, number], number, number][] = []; for (const b of G.battles.values()) { const p = toScreen(...between(b.dir, b.cell)); if (p[0] < -20 || p[0] > view.w + 20 || p[1] < -20 || p[1] > view.h + 20) continue; L.push([at[b.cell].length + (cityOf[b.cell] >= 0 ? Math.sqrt(cities[cityOf[b.cell]].pop) / 9 : 0) + Math.min(4, G.t - b.t0), p, b.cell, b.t0]); }
   L.sort((a, b) => b[0] - a[0]); const put: [number, number][] = []; let named = 0; for (const [w, p, cell, t0] of L) {
-    if (put.some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 36) || counters.some(b => p[0] > b[0] - 4 && p[0] < b[2] + 4 && p[1] > b[1] - 4 && p[1] < b[3] + 4)) continue; put.push(p); if (put.length > 26) break; const big = w > 7, r = big ? 9 : 6.5; S.box(p[0], p[1], 2 * r, 2 * r, r, ink([196, 36, 30]), ink('#fff', .94), 1.4); S.icon('swords', p[0], p[1], r * 1.25, WHITE);
+    if (put.some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 36) || counters.some(b => p[0] > b[0] - 4 && p[0] < b[2] + 4 && p[1] > b[1] - 4 && p[1] < b[3] + 4)) continue; put.push(p); if (put.length > 26) break; const big = w > 7, r = big ? 9 : 6.5; if (few && !big) continue; S.box(p[0], p[1], 2 * r, 2 * r, r, ink([196, 36, 30]), ink('#fff', .94), 1.4); S.icon('swords', p[0], p[1], r * 1.25, WHITE);
     if (big && cityOf[cell] >= 0 && cam.z > .6 && named < 6 && G.t - t0 >= 1) { const t = 'Battle of ' + place(cell), tw = wide(t) * 11.5; if (!clash(p[0] - tw / 2, p[1] + 11, tw, 14)) { named++; S.text(t, p[0], p[1] + 18, 11.5, WHITE, { line: DARK, rim: 2.8 }); } }
   }
 }
@@ -148,7 +150,7 @@ const fx: { x: number; y: number; t: number; life: number; title?: string; sub?:
 export const lively = () => fx.length > 0 || G.riots.length > 0 || G.nukes.some(n => G.t - n.t < 12); // embers glow for twelve days
 onNews(e => {
   if (e.cell < 0) return; const p = { x: cx[e.cell], y: cy[e.cell], t: performance.now(), life: 3600 }, say = (title: string, ink = '#ff6a5a', big = false, sub?: string) => fx.push({ ...p, title, ink, big, sub, life: big ? 4400 : 3400 }), N = (k: number) => nm(e.who[k]).replace(/^the /, '').toUpperCase();
-  if (e.type === 'crushed' && (e.n || 0) >= 3) say('POCKET DESTROYED', '#ff6a5a', false, `${e.n} ${C[e.who[1]].adj} divisions`); else if (e.type === 'capital') say(place(e.cell).toUpperCase() + ' HAS FALLEN', '#ff6a5a', true);
+  if (e.type === 'crushed' && (e.n || 0) >= 3) say('POCKET DESTROYED', '#ff6a5a', false, `${e.n} ${C[e.who.at(-1)!].adj} divisions`); else if (e.type === 'capital') say(place(e.cell).toUpperCase() + ' HAS FALLEN', '#ff6a5a', true);
   else if (e.type === 'capit' && e.big > 1) say(N(1) + ' CAPITULATES', '#ffffff', true); else if (e.type === 'uprising') say('UPRISING', '#ffb27a', false, C[e.who[0]].name); else if (e.type === 'independence') say(N(0) + ' IS INDEPENDENT', '#ffe08a', true); else if (e.type === 'collapse') say('REVOLUTION', '#ffb27a', true, C[e.who[0]].name); else if (e.type === 'founded') say(N(0) + ' IS FOUNDED', '#ffe08a', true); if (fx.length > 5) fx.shift();
 });
 export function drawEffects(S: Sprites, t: number) {
@@ -159,8 +161,8 @@ export function drawEffects(S: Sprites, t: number) {
     const o = cl(Math.min(a / 160, (f.life - a) / 500), 0, 1), up = calm.matches ? 0 : 8 * (1 - ease(0, 260, a)), em = f.big ? 19 : 14.5, hw = wide(f.title!, 'bold') * em / 2 + 6, gap = f.sub ? 44 : 27; let ty = y - 10; for (const q of put) if (Math.abs(q[0] - x) < q[2] + hw && Math.abs(q[1] - ty) < gap) ty = q[1] - gap; put.push([x, ty, hw]); S.text(f.title!, x, ty + up, em, ink(f.ink!, o), { face: 'bold', line: ink('#0a0608', .94 * o), rim: 4.4, gap: .4 }); if (f.sub) S.text(f.sub, x, ty + (f.big ? 20 : 18) + up, 12, ink('#fff', o), { line: ink('#0a0608', .9 * o), rim: 3 });
   }
 }
-export function drawWar({ arrows, war, top }: { arrows: Arrows; war: Sprites; top: Sprites }, dt: number, units: boolean, sketch: { kind: '' | 'arrow' | 'line'; pts: [number, number][]; ink: RGB }) {
-  freshBoxes(); drawUnrest(top, performance.now()); if (G.wars.length) { switchOver(dt); drawOps(arrows, war); if (units) drawUnits(war, dt); drawBattles(top); drawTheatres(top, dt, units); }
+export function drawWar({ arrows, war, top }: { arrows: Arrows; war: Sprites; top: Sprites }, dt: number, units: boolean, sketch: { kind: '' | 'arrow' | 'line'; pts: [number, number][]; ink: RGB }, night: number) { // in the dark the front itself shows the fighting, and counters wait until one looks closer
+  freshBoxes(); drawUnrest(top, performance.now()); if (G.wars.length) { switchOver(dt, night); drawOps(arrows, war, night); if (units) drawUnits(war, dt); drawBattles(top, night > .5 && cam.z < 1.75); drawTheatres(top, dt, units); }
   if (sketch.pts.length) { const P = unroll(sketch.pts); if (sketch.kind === 'arrow') arrow(arrows, war, P, 9, sketch.ink, '', true); else { top.path(P, 7, ink('#080b12', .55)); top.path(P, 3.4, WHITE); } }
 }
 

@@ -1,14 +1,15 @@
 # War map simulator
 
-A grand-strategy war map of today's world. Start any war, draw the attacks, paint
-borders and front lines, launch nuclear strikes, and decide at the peace
-conference who gets what. Or switch on AI auto-war and watch countries form
+A grand-strategy war map of today's world. Start any war, or several at once,
+and watch every side take its own colour while the front line creeps and
+flashes. Draw the attacks, paint borders and front lines, launch nuclear
+strikes, and decide at the peace conference who gets what. Or switch on AI auto-war and watch countries form
 alliances, encircle armies and take land on their own. Made for screen-recording
 war videos.
 
 **Play it: <https://evilshanexpert.github.io/war-map-simulator/>** (nothing to install)
 
-![A made-up war between Germany and France: troop counters with flags and exact numbers on both sides of the front line, and large arrows for the attacks](public/preview.jpg)
+![A made-up war of India against four neighbours at once: the rest of the world is dark, India is red and each enemy has its own colour, with land already taken in a lighter shade and exact troop numbers on every front](public/preview.jpg)
 
 This is a game. The figures are approximate, and nothing in it predicts a real
 event.
@@ -17,7 +18,8 @@ event.
 
 | To do this | Use this |
 | --- | --- |
-| Start a war | Click a country and choose **Declare war**, or use the **War** tool |
+| Start a war | **War**: click the attacker, then its target, then **Start the war**. **With all allies** brings in both alliances |
+| Fight several countries at once | **War**: click every target before you start. Each one becomes a war of its own with its own front and its own peace. Countries that are allied with each other fight together |
 | Attack | **Attack**: drag from a country into its target. Across water it becomes a landing |
 | Hold a line | **Defend**: drag along the ground a country at war should hold |
 | Form an alliance | **Alliance**: click the two countries |
@@ -35,17 +37,30 @@ capital run out of supplies and collapse, so encircle them. Long wars and
 blockaded ports tire a country out, unrest grows, and occupied states rise up
 and can win their independence.
 
-A nuclear strike wipes out the divisions around the target, ruins the local
-economy for good and shakes the whole country: a few hits on large cities can
+A nuclear missile flies from the launching country to its target while the clock
+waits. The strike wipes out the divisions around it, leaves a crater, ruins the
+local economy for good and shakes the whole country: a few hits on large cities can
 force it to give up. The fallout drifts east and wears down every division that
 stays in it, yours included.
+
+## The war look
+
+As soon as somebody fights, the world goes dark and every side gets a colour: the
+attacker red, its first enemy blue, each further enemy green, purple, orange,
+teal, yellow or pink. Land taken in the war has a lighter shade, and the front
+flashes wherever it moves. With three sides or more a list shows who wears which
+colour; click a name to see that war. When the last war is over the map turns
+bright again.
+
+M or the buttons at the top switch to the plain country colours, unrest or
+terrain.
 
 ## Zoom
 
 From afar the map shows countries and the total troops on each front. Closer in
 come states, terrain, cities and every group of divisions, and close up each
-counter opens into a card with type, exact number of troops, organisation and
-strength. Borders, coasts and rivers stay sharp all the way in. The streets,
+counter opens into a card with type (infantry, armoured, mechanised, artillery),
+exact number of troops, organisation and strength. Borders, coasts and rivers stay sharp all the way in. The streets,
 woods and fields of the closest view are decoration, not real places.
 
 At 1x a second is one day, at 2x two and a half, at 5x eight and at 10x thirty.
@@ -79,10 +94,10 @@ push.
 
 | Folder | What is in it |
 | --- | --- |
-| `src/nations.ts`, `history.ts`, `era.ts` | The world on any day: countries, borders, front lines, alliances, wars |
-| `src/war.ts`, `politics.ts`, `treaty.ts`, `game.ts` | The engine: movement, supply, battles, unrest, diplomacy, peace terms, AI, saving |
-| `src/map.ts`, `overlay.ts`, `labels.ts`, `sprites.ts`, `blast.ts` | Drawing the map with PixiJS |
-| `src/ui.tsx`, `conference.tsx`, `editor.tsx`, `travel.tsx`, `store.ts` | The interface and everything the player can do |
+| `src/data/` | The world on any day: countries, borders, front lines, alliances, wars (`worldData.ts` puts it together) |
+| `src/engine/SimulationEngine.ts`, `war.ts`, `politics.ts`, `AICommander.ts`, `TreatySystem.ts` | The engine: the clock and saving, movement and battles, unrest and diplomacy, the AI, peace terms |
+| `src/engine/MapRenderer.ts`, `frontline.ts`, `camps.ts`, `overlay.ts`, `labels.ts`, `sprites.ts`, `VFXEngine.ts` | Drawing the map with PixiJS: land, the moving front, side colours, counters, names, nuclear strikes |
+| `src/components/`, `store.ts`, `input.ts` | The interface (`HUD.tsx`) and everything the player can do |
 | `public/` | The map (3,461 states, 6,661 cities), country figures and flags |
 | `tools/` | Scripts that made the data files from the sources below |
 | `docs/` | The finished site. Made by the build, not edited by hand |
